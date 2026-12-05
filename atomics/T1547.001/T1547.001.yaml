@@ -478,3 +478,35 @@ atomic_tests:
         Remove-Item -Path "#{backdoor_dll}" -Force -ErrorAction SilentlyContinue
         Remove-Item -Path "$env:TEMP\backdoor_dll_installed_by_atomic" -Force
       }
+- name: Remcos RAT Style Run Key and Licence Registry Values
+  auto_generated_guid: 6fbab2c1-7e27-4463-b030-c3afb98f1976
+  description: |
+    Emulates the registry artefacts left by the Remcos RAT on a freshly infected host. Remcos persists through a
+    value named `Rmc-<6 characters>` (older builds use `Remcos`) under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
+    and stores its licence data in the value `licence` under the key `HKCU\Software\Rmc-<id>` (older builds `Remcos-<id>`).
+    The test writes both registry values with a harmless command line that is never executed, then removes them in cleanup.
+    References: https://www.elastic.co/security-labs/dissecting-remcos-rat-part-one and https://www.fortinet.com/blog/threat-research/latest-remcos-rat-phishing
+  supported_platforms:
+  - windows
+  input_arguments:
+    run_value_name:
+      description: Name of the Run key value, Remcos uses Rmc- followed by a random identifier.
+      type: string
+      default: Rmc-ATOMIC
+    licence_key_name:
+      description: Name of the key under HKCU\Software that holds the licence value, Remcos uses Rmc- or Remcos- followed by a random identifier.
+      type: string
+      default: Rmc-ATOMIC
+    run_value_data:
+      description: Command line stored in the Run value, it is never executed by this test.
+      type: string
+      default: C:\Windows\System32\cmd.exe /c exit
+  executor:
+    command: |
+      New-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "#{run_value_name}" -Value "#{run_value_data}" -PropertyType String -Force | Out-Null
+      New-Item -Path "HKCU:\Software\#{licence_key_name}" -Force | Out-Null
+      New-ItemProperty -Path "HKCU:\Software\#{licence_key_name}" -Name "licence" -Value "0123456789ABCDEF0123456789ABCDEF" -PropertyType String -Force | Out-Null
+    cleanup_command: |
+      Remove-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "#{run_value_name}" -Force -ErrorAction Ignore
+      Remove-Item -Path "HKCU:\Software\#{licence_key_name}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
