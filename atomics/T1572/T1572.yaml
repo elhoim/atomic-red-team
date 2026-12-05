@@ -398,3 +398,56 @@ atomic_tests:
     cleanup_command: |
       pkill gost
       rm -rf #{gost_path}
+- name: Ligolo-ng Agent Connecting To A Local Proxy
+  auto_generated_guid: 3ae7afd6-de4c-4015-8a62-f790dbb24773
+  description: |
+    Downloads the Ligolo-ng agent and proxy, starts the proxy with a self-signed certificate on the loopback interface and
+    connects the agent to it with certificate validation disabled. This is the command line pattern used by operators to build a
+    reverse TLS tunnel with Ligolo-ng (agent: "-connect <proxy> -ignore-cert", proxy: "-selfcert -laddr <address>").
+    Both processes only use 127.0.0.1 and run for a few seconds. No tunnel interface is created and no route is changed.
+  supported_platforms:
+  - linux
+  input_arguments:
+    agent_url:
+      description: Download URL of the Ligolo-ng agent release archive
+      type: url
+      default: https://github.com/nicocha30/ligolo-ng/releases/download/v0.9.3/ligolo-ng_agent_0.9.3_linux_amd64.tar.gz
+    proxy_url:
+      description: Download URL of the Ligolo-ng proxy release archive
+      type: url
+      default: https://github.com/nicocha30/ligolo-ng/releases/download/v0.9.3/ligolo-ng_proxy_0.9.3_linux_amd64.tar.gz
+    ligolo_path:
+      description: Directory that holds the Ligolo-ng agent and proxy binaries
+      type: path
+      default: PathToAtomicsFolder/../ExternalPayloads/ligolo
+    listen_port:
+      description: Local TCP port the proxy listens on (Ligolo-ng default is 11601)
+      type: integer
+      default: 11601
+  dependency_executor_name: sh
+  dependencies:
+  - description: |
+      The Ligolo-ng agent and proxy binaries must exist in #{ligolo_path}
+    prereq_command: |
+      test -x #{ligolo_path}/agent && test -x #{ligolo_path}/proxy
+    get_prereq_command: |
+      mkdir -p #{ligolo_path}
+      curl -sSL "#{agent_url}" -o "#{ligolo_path}/agent.tar.gz"
+      curl -sSL "#{proxy_url}" -o "#{ligolo_path}/proxy.tar.gz"
+      tar -xzf "#{ligolo_path}/agent.tar.gz" -C "#{ligolo_path}" agent
+      tar -xzf "#{ligolo_path}/proxy.tar.gz" -C "#{ligolo_path}" proxy
+      rm -f "#{ligolo_path}/agent.tar.gz" "#{ligolo_path}/proxy.tar.gz"
+      chmod +x "#{ligolo_path}/agent" "#{ligolo_path}/proxy"
+  executor:
+    name: sh
+    elevation_required: false
+    command: |
+      cd "#{ligolo_path}"
+      (sleep 12 | timeout 12 ./proxy -selfcert -laddr 127.0.0.1:#{listen_port} >/dev/null 2>&1) &
+      sleep 3
+      timeout 5 ./agent -connect 127.0.0.1:#{listen_port} -ignore-cert >/dev/null 2>&1
+      wait
+    cleanup_command: |
+      pkill -u "$(id -u)" -x proxy || true
+      pkill -u "$(id -u)" -x agent || true
+      rm -rf "#{ligolo_path}"
