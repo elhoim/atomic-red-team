@@ -1464,3 +1464,38 @@ atomic_tests:
       }
     name: powershell
     elevation_required: true
+- name: Print Spooler Point and Print Registry Modification (SpoolDirectory and CopyFiles Module)
+  auto_generated_guid: f585612b-5214-43c8-b844-d9ade63247c9
+  description: |
+    Emulates the registry changes used by Print Spooler "Point and Print" and CopyFiles privilege escalations
+    (for example CVE-2020-1030 and CVE-2020-17001). The test creates a throwaway printer key under
+    `HKLM\SYSTEM\CurrentControlSet\Control\Print\Printers`, points its `SpoolDirectory` value into `\spool\drivers\`
+    and adds a `CopyFiles` subkey whose `Module` value points to a library in the `\spool\drivers\x64\4\` directory.
+    No library is created and the spooler loads nothing; cleanup removes the key.
+    References: https://github.com/elastic/detection-rules/blob/f4ef34b1c996da53880053dd497ca546c1b0bbfa/rules/windows/privilege_escalation_printspooler_registry_copyfiles.toml and https://github.com/sbousseaden/EVTX-ATTACK-SAMPLES/blob/2688dec918a8368c8f90eff618adbe3d7ef76e26/Privilege%20Escalation/privesc_sysmon_cve_20201030_spooler.evtx
+  supported_platforms:
+  - windows
+  input_arguments:
+    printer_name:
+      description: Name of the throwaway printer key created under the Printers key.
+      type: string
+      default: AtomicTestPrinter
+    spool_directory:
+      description: Value written to SpoolDirectory, it contains the spool drivers directory.
+      type: path
+      default: C:\Windows\System32\spool\drivers\x64\3
+    copyfiles_module:
+      description: Value written to the CopyFiles Module value, a library path in the spool drivers x64 version 4 directory.
+      type: path
+      default: C:\Windows\System32\spool\drivers\x64\4\atomic.dll
+  executor:
+    command: |
+      $printer = "HKLM:\SYSTEM\CurrentControlSet\Control\Print\Printers\#{printer_name}"
+      New-Item -Path $printer -Force | Out-Null
+      New-ItemProperty -Path $printer -Name "SpoolDirectory" -Value "#{spool_directory}" -PropertyType String -Force | Out-Null
+      New-Item -Path "$printer\CopyFiles\AtomicTest" -Force | Out-Null
+      New-ItemProperty -Path "$printer\CopyFiles\AtomicTest" -Name "Module" -Value "#{copyfiles_module}" -PropertyType String -Force | Out-Null
+    cleanup_command: |
+      Remove-Item -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Print\Printers\#{printer_name}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
