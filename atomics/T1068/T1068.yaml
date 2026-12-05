@@ -86,3 +86,34 @@ atomic_tests:
       sc.exe stop vboxdrv.sys
       sc.exe delete vboxdrv.sys
       Remove-Item -Recurse "#{driver_path}" -ErrorAction Ignore
+- name: Looney Tunables (CVE-2023-4911) Vulnerability Check With GLIBC_TUNABLES
+  auto_generated_guid: e9efd002-7fb7-4063-ac0d-de7937a7e479
+  description: |
+    Runs the public vulnerability check for the glibc dynamic loader buffer overflow known as "Looney Tunables" (CVE-2023-4911).
+    The check starts a setuid binary ("su --help") with an empty environment except for a malformed "GLIBC_TUNABLES" value
+    ("glibc.malloc.mxfast=glibc.malloc.mxfast=A") and a long padding variable. A vulnerable glibc crashes the binary (segmentation fault);
+    a patched glibc prints the usage message. The command does not attempt privilege escalation and is harmless on both.
+    Reference: https://www.qualys.com/2023/10/03/cve-2023-4911/looney-tunables-local-privilege-escalation-glibc-ld-so.txt
+  supported_platforms:
+  - linux
+  input_arguments:
+    setuid_binary:
+      description: Setuid binary used by the check
+      type: path
+      default: /usr/bin/su
+  dependency_executor_name: sh
+  dependencies:
+  - description: |
+      The setuid binary used by the check must exist (#{setuid_binary})
+    prereq_command: |
+      test -x #{setuid_binary}
+    get_prereq_command: |
+      echo "#{setuid_binary} not found, set the setuid_binary input argument to another setuid binary"; exit 1
+  executor:
+    name: sh
+    elevation_required: false
+    command: |
+      env -i "GLIBC_TUNABLES=glibc.malloc.mxfast=glibc.malloc.mxfast=A" "Z=$(printf '%08192x' 1)" #{setuid_binary} --help
+      echo "exit code: $? (139 means the glibc is vulnerable to CVE-2023-4911)"
+    cleanup_command: |
+      echo "Nothing to clean up"
