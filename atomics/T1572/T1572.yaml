@@ -398,3 +398,47 @@ atomic_tests:
     cleanup_command: |
       pkill gost
       rm -rf #{gost_path}
+- name: ReGeorg, Neo-reGeorg And Suo5 HTTP Tunnel Client Command Lines
+  auto_generated_guid: de032ab8-8e6a-4ab9-a59b-3569b78ad9c7
+  description: |
+    Simulates the command lines of the client side of the reGeorg, Neo-reGeorg and suo5 HTTP tunnelling tools. These tools open a local SOCKS
+    proxy and relay the traffic over HTTP to a tunnel web shell previously dropped on a compromised web server.
+    The test only simulates the command lines: it creates harmless stub files named "neoreg.py", "reGeorgSocksProxy.py" and "suo5" that print a
+    message or do nothing, then runs them with the arguments the real clients use ("neoreg.py -k <key> -u <url>", "reGeorgSocksProxy.py -u <url>",
+    "suo5 -t <url>"). No network connection is made and no proxy is opened.
+  supported_platforms:
+  - linux
+  input_arguments:
+    stub_path:
+      description: Directory in which the stub client files are created
+      type: path
+      default: PathToAtomicsFolder/../ExternalPayloads/httptunnel
+    tunnel_url:
+      description: URL of the tunnel web shell passed to the clients (never contacted by the stubs)
+      type: url
+      default: http://127.0.0.1/tunnel.php
+    key:
+      description: Connection key passed to neoreg.py
+      type: string
+      default: atomicredteam
+  dependency_executor_name: sh
+  dependencies:
+  - description: |
+      python3 must be installed
+    prereq_command: |
+      command -v python3 >/dev/null
+    get_prereq_command: |
+      echo "Install python3 with the package manager of the distribution (for example: apt-get install -y python3)"; exit 1
+  executor:
+    name: sh
+    elevation_required: false
+    command: |
+      mkdir -p "#{stub_path}"
+      printf '#!/usr/bin/env python3\nprint("Atomic Red Team stub, no network connection is made")\n' > "#{stub_path}/neoreg.py"
+      cp "#{stub_path}/neoreg.py" "#{stub_path}/reGeorgSocksProxy.py"
+      cp -L /bin/true "#{stub_path}/suo5"
+      python3 "#{stub_path}/neoreg.py" -k #{key} -u #{tunnel_url}
+      python3 "#{stub_path}/reGeorgSocksProxy.py" -u #{tunnel_url}
+      "#{stub_path}/suo5" -t #{tunnel_url}
+    cleanup_command: |
+      rm -rf "#{stub_path}"
