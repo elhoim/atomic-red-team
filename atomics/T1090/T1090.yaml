@@ -1,0 +1,54 @@
+attack_technique: T1090
+display_name: "Proxy"
+atomic_tests:
+- name: Neo-reGeorg HTTP Tunnel Client Command Line
+  auto_generated_guid: 5af8e8b8-87e0-42be-a293-544c67305940
+  description: |
+    Runs the Neo-reGeorg client (`neoreg.py`) with the command line used to open an HTTP tunnel through a web shell:
+    `-k <key> -u <url>`. The URL points to a closed loopback port, so no tunnel is established and the client exits with a
+    connection error. The test downloads the pinned `neoreg.py` release v5.3.0 and requires Python 3 on the path.
+    References: https://github.com/L-codes/Neo-reGeorg and https://github.com/LOTTunnels/LOTTunnels.github.io/blob/d6fc42602ff543595b49b6f735f1e353be66bc35/_lottunnels/Binaries/neo-regeorg.md
+  supported_platforms:
+  - windows
+  input_arguments:
+    neoreg_path:
+      description: Location of the Neo-reGeorg client script.
+      type: path
+      default: PathToAtomicsFolder\..\ExternalPayloads\neoreg.py
+    key:
+      description: Key shared with the tunnel web shell.
+      type: string
+      default: atomicredteam
+    tunnel_url:
+      description: URL of the tunnel web shell. A closed loopback port keeps the test local.
+      type: url
+      default: http://127.0.0.1:9/tunnel.php
+  dependency_executor_name: powershell
+  dependencies:
+  - description: |
+      Python 3 must be installed and on the path
+    prereq_command: |
+      if (Get-Command python -ErrorAction Ignore) {exit 0} else {exit 1}
+    get_prereq_command: |
+      Write-Host "Install Python 3 from https://www.python.org/downloads/ and add it to the path"
+  - description: |
+      The Python requests module must be installed
+    prereq_command: |
+      python -c "import requests" 2>$null
+      if ($LASTEXITCODE -eq 0) {exit 0} else {exit 1}
+    get_prereq_command: |
+      python -m pip install requests
+  - description: |
+      Neo-reGeorg client must exist on disk at the specified location (#{neoreg_path})
+    prereq_command: |
+      if (Test-Path "#{neoreg_path}") {exit 0} else {exit 1}
+    get_prereq_command: |
+      New-Item -Type Directory (Split-Path "#{neoreg_path}") -ErrorAction Ignore | Out-Null
+      [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+      Invoke-WebRequest "https://raw.githubusercontent.com/L-codes/Neo-reGeorg/v5.3.0/neoreg.py" -OutFile "#{neoreg_path}" -UseBasicParsing
+  executor:
+    command: |
+      python "#{neoreg_path}" -k #{key} -u #{tunnel_url}
+    cleanup_command: |
+      Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" | Where-Object { $_.CommandLine -like "*neoreg.py*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction Ignore }
+    name: powershell
