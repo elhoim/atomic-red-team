@@ -218,3 +218,29 @@ atomic_tests:
       set-servicebinarypath -name "#{service_name}" -path "#{original_bin_path}" -erroraction silentlycontinue | out-null
     name: powershell
     elevation_required: true      
+- name: Windows Service Installation With Sliver C2 Default Name and Path
+  auto_generated_guid: f0142a80-094a-49ab-9511-b1e148eabeca
+  description: |
+    Emulates the service installation performed by the Sliver C2 `psexec` command, which registers a service named
+    `Sliver` (or the operator's choice) whose binary is a ten character random name dropped in `C:\Windows\Temp`.
+    The test only creates the service with `sc.exe create`, which writes System event 7045 from Service Control Manager.
+    The service is never started and its binary does not exist; cleanup deletes the service.
+    References: https://github.com/BishopFox/sliver/blob/79f2d48fcdfc2bee4713b78d431ea4b27f733f30/client/command/commands.go#L1231 and https://www.microsoft.com/security/blog/2022/08/24/looking-for-the-sliver-lining-hunting-for-emerging-command-and-control-frameworks/
+  supported_platforms:
+  - windows
+  input_arguments:
+    service_name:
+      description: Name of the service, Sliver psexec uses Sliver by default.
+      type: string
+      default: Sliver
+    binary_path:
+      description: Service binary path, ten lowercase alphanumeric characters in the Windows Temp directory as dropped by Sliver psexec.
+      type: path
+      default: C:\Windows\Temp\a1b2c3d4e5.exe
+  executor:
+    command: |
+      sc.exe create "#{service_name}" binPath= "#{binary_path}" start= demand
+    cleanup_command: |
+      sc.exe delete "#{service_name}" >nul 2>&1
+    name: command_prompt
+    elevation_required: true
