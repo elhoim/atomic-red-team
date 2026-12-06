@@ -26,3 +26,28 @@ atomic_tests:
     command: |
       control.exe "#{cpl_file_path}"
     name: command_prompt
+- name: Control Panel Item Opened from a User Writable Path with control.exe
+  auto_generated_guid: bf30505b-9fc7-48af-81c3-c2404e6a5e24
+  description: |
+    Emulates the use of `control.exe` to run a control panel item, or open a file, from a path attackers can write to. The test copies the Windows `main.cpl` to `C:\Users\Public`,
+    opens it with `control.exe`, waits a few seconds, then closes the window that opens. The existing test T1218.002-1 only matches the Sigma rule below when its `cpl_file_path`
+    argument is changed to such a path.
+    Exercises the Sigma rule "Suspicious Control Panel Process Arguments" (id d741ddab-4aaa-4552-94bd-2ba75e02795b).
+    References: https://github.com/elastic/detection-rules/blob/f4ef34b1c996da53880053dd497ca546c1b0bbfa/rules/windows/defense_evasion_execution_control_panel_suspicious_args.toml and https://lolbas-project.github.io/lolbas/Binaries/Control/
+  supported_platforms:
+  - windows
+  input_arguments:
+    cpl_copy:
+      description: Path the control panel item is copied to, it must be in a user writable folder such as C:\Users\Public.
+      type: path
+      default: C:\Users\Public\atomic_main.cpl
+  executor:
+    command: |
+      Copy-Item "$env:windir\System32\main.cpl" "#{cpl_copy}" -Force
+      Start-Process -FilePath "$env:windir\System32\control.exe" -ArgumentList "#{cpl_copy}"
+      Start-Sleep -Seconds 4
+      Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*#{cpl_copy}*" -and $_.ProcessId -ne $PID } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction Ignore }
+    cleanup_command: |
+      Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*#{cpl_copy}*" -and $_.ProcessId -ne $PID } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction Ignore }
+      Remove-Item "#{cpl_copy}" -Force -ErrorAction Ignore
+    name: powershell
