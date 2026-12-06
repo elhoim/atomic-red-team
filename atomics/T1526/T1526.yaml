@@ -148,3 +148,27 @@ atomic_tests:
       Get-AzureDiscoveryData -OutputDirectory "#{output_directory}" -Environment $environment
       Remove-BlankFiles -OutputDirectory "#{output_directory}"
     name: powershell
+- name: AWS Control Plane DNS Queries From a Binary in a Suspicious Folder
+  auto_generated_guid: 83482010-7b98-4283-8949-23c2791911d4
+  description: |
+    Resolves the host names of AWS identity, secrets, key and systems manager endpoints (`sts`, `iam`, `kms`, `secretsmanager`,
+    `ssm`, `sso`, `bedrock` and others) from a copy of `powershell.exe` that runs from `C:\Users\Public`, which emulates the
+    first network step of a credential harvester that was dropped to a world-writable folder and now talks to the AWS
+    control plane. The test only performs DNS lookups with `Resolve-DnsName`, it makes no AWS API call and needs no
+    credentials, and the lookups work (and fail harmlessly) without internet access. Cleanup deletes the copy.
+    Sigma rule: Potential AWS Control Plane Access By Process From Suspicious Location (1a8fb17d-8ca0-40ea-9ece-a227416c1e83).
+    References: https://unit42.paloaltonetworks.com/teamtnt-operations-cloud-environments/ and https://www.darktrace.com/blog/legion-an-aws-credential-harvester-and-smtp-hijacker
+  supported_platforms:
+  - windows
+  input_arguments:
+    binary_path:
+      description: Path of the copy of powershell.exe, the folder must be one of ProgramData, Users\Public, Windows\Temp or a user Temp folder.
+      type: path
+      default: C:\Users\Public\atomic_awsdns.exe
+  executor:
+    command: |
+      Copy-Item -Path "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Destination "#{binary_path}" -Force
+      & "#{binary_path}" -NoProfile -NonInteractive -Command "foreach (`$name in 'sts.amazonaws.com','iam.amazonaws.com','secretsmanager.us-east-1.amazonaws.com','ssm.us-east-1.amazonaws.com','kms.us-east-1.amazonaws.com','sso.us-east-1.amazonaws.com','bedrock.us-east-1.amazonaws.com') { Resolve-DnsName -Name `$name -DnsOnly -QuickTimeout -ErrorAction SilentlyContinue | Out-Null }"
+    cleanup_command: |
+      Remove-Item -Path "#{binary_path}" -Force -ErrorAction Ignore
+    name: powershell
