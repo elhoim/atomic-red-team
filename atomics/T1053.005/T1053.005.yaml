@@ -419,3 +419,89 @@ atomic_tests:
       schtasks /create /TN "ProactiveScan" /TR "wscript.exe \"%APPDATA%\Microsoft\Chkdsk.js\" -scan Kdw6gG7cpOSZsBeH" /SC ONLOGON /F
     cleanup_command: |
       schtasks /Delete /TN "ProactiveScan" /F >nul 2>&1
+- name: File Written To Startup And Tasks Folders By A Process Named msiexec.exe
+  auto_generated_guid: 0635e364-5b7e-4a0e-b87a-3a7b67e1cd32
+  description: |
+    Copies the genuine `cmd.exe` to a throwaway folder as `msiexec.exe` and uses it to write a file into the all-users Startup
+    folder and into `C:\Windows\Tasks`, as a malicious MSI package would when it installs a task or a startup item. The
+    files have an unknown extension and no content of interest. Cleanup removes them and the folder.
+    Sigma rule: Potential Persistence Via Windows Installer - Scheduled Task Or Startup File Created By Msiexec.
+    Reference: https://learn.microsoft.com/en-us/windows/win32/taskschd/task-scheduler-start-page
+  supported_platforms:
+  - windows
+  input_arguments:
+    work_dir:
+      description: 'Throwaway folder that holds the renamed copy.'
+      type: path
+      default: 'C:\Users\Public\AtomicRedTeam\Msiexec'
+    startup_file:
+      description: 'File written to the all-users Startup folder.'
+      type: path
+      default: 'C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Startup\AtomicTest.tmp'
+    tasks_file:
+      description: 'File written to the legacy Tasks folder.'
+      type: path
+      default: 'C:\Windows\Tasks\AtomicTest.tmp'
+  executor:
+    command: |
+      New-Item -ItemType Directory -Path "#{work_dir}" -Force | Out-Null
+      Copy-Item -Path "$env:SystemRoot\System32\cmd.exe" -Destination "#{work_dir}\msiexec.exe" -Force
+      Start-Process -FilePath "#{work_dir}\msiexec.exe" -ArgumentList '/c echo Atomic Red Team test> "#{startup_file}"' -Wait -WindowStyle Hidden
+      Start-Process -FilePath "#{work_dir}\msiexec.exe" -ArgumentList '/c echo Atomic Red Team test> "#{tasks_file}"' -Wait -WindowStyle Hidden
+    cleanup_command: |
+      Remove-Item -Path "#{startup_file}","#{tasks_file}" -Force -ErrorAction Ignore
+      Remove-Item -Path "#{work_dir}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
+- name: Scheduled Task Starts cmd.exe With A Script From ProgramData
+  auto_generated_guid: 487e6fd3-6792-4ceb-87e8-3740b6439556
+  description: |
+    Creates a scheduled task that runs as SYSTEM and starts `cmd.exe /c` with a batch file in `C:\ProgramData`, then runs it
+    immediately so the Schedule service (`svchost.exe -s Schedule`) starts the LOLBin. The batch file only echoes a line.
+    Cleanup deletes the task and the files.
+    Sigma rule: Potential Persistence Via Scheduled Task Running LOLBin From Suspicious Folder.
+    References: https://redcanary.com/threat-detection-report/techniques/scheduled-task/ and https://www.elastic.co/security-labs/elastic-protects-against-data-wiper-malware-targeting-ukraine-hermeticwiper
+  supported_platforms:
+  - windows
+  input_arguments:
+    task_name:
+      description: 'Name of the scheduled task.'
+      type: string
+      default: 'AtomicRedTeamLolbin'
+    script_path:
+      description: 'Batch file run by the task.'
+      type: path
+      default: 'C:\ProgramData\AtomicRedTeam\art_task.bat'
+  executor:
+    command: |
+      New-Item -ItemType Directory -Path (Split-Path "#{script_path}") -Force | Out-Null
+      Set-Content -Path "#{script_path}" -Value '@echo Atomic Red Team scheduled task test'
+      schtasks.exe /create /tn "#{task_name}" /tr "cmd.exe /c #{script_path}" /sc once /st 23:59 /ru SYSTEM /f
+      schtasks.exe /run /tn "#{task_name}"
+      Start-Sleep -Seconds 5
+    cleanup_command: |
+      schtasks.exe /delete /tn "#{task_name}" /f 2>$null
+      Remove-Item -Path (Split-Path "#{script_path}") -Recurse -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
+- name: 'Legacy Scheduled Job File Created In C:\Windows\Tasks'
+  auto_generated_guid: 81ce7b45-ed74-4905-ab4f-a3beb22a34cf
+  description: |
+    Writes a file ending in `.job` into `C:\Windows\Tasks`, the folder of legacy (AT-style) scheduled jobs used by
+    Conficker and Shamoon. The file is not a valid job and schedules nothing. Cleanup removes it.
+    Sigma rule: Potential Persistence Via Legacy Scheduled Job File Creation.
+    References: https://learn.microsoft.com/en-us/windows/win32/taskschd/task-scheduler-1-0-interfaces and https://unit42.paloaltonetworks.com/unit42-shamoon-2-return-disttrack-wiper/
+  supported_platforms:
+  - windows
+  input_arguments:
+    job_file:
+      description: 'Job file written to the legacy Tasks folder.'
+      type: path
+      default: 'C:\Windows\Tasks\AtomicTest.job'
+  executor:
+    command: |
+      Set-Content -Path "#{job_file}" -Value 'Atomic Red Team test'
+    cleanup_command: |
+      Remove-Item -Path "#{job_file}" -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
