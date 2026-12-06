@@ -504,6 +504,7 @@ atomic_tests:
     No Exchange Server is needed: the test starts powershell.exe with a command line that defines a local stub function named `Set-CASMailbox` and calls it with
     the `-ActiveSyncAllowedDeviceIDs` parameter. The stub only prints its arguments, nothing is changed in any mailbox.
     Sigma rule exercised: Potential Mailbox Access Persistence Via Exchange ActiveSyncAllowedDeviceIDs (proc_creation_win_powershell_exchange_activesync_allowed_device_ids).
+    References: https://www.volexity.com/blog/2020/12/14/dark-halo-leverages-solarwinds-compromise-to-breach-organizations/ and https://github.com/elastic/detection-rules/blob/f4ef34b1c996da53880053dd497ca546c1b0bbfa/rules/windows/persistence_powershell_exch_mailbox_activesync_add_device.toml
   supported_platforms:
   - windows
   input_arguments:
