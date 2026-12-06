@@ -416,3 +416,240 @@ atomic_tests:
     name: powershell
     elevation_required: false
   
+- name: Change, Query or Reset Utility Spawning an Uncommon Child Process via IFEO
+  auto_generated_guid: 47703ea0-01f6-4ccf-b66f-a2f64bd916b2
+  description: |
+    Emulates the proxy execution of a signed Remote Desktop Services utility. `query.exe` starts `quser.exe` for the `user` subcommand.
+    The test sets an Image File Execution Options `Debugger` value for `quser.exe`, so that Windows starts the debugger program
+    (`cmd.exe`, which only runs `exit`) instead of `quser.exe` and the child process of `query.exe` is not one of the utilities it is designed to start.
+    The IFEO value is removed by the cleanup command.
+    Exercises the Sigma rule "Uncommon Child Process Of Change.EXE, Query.EXE Or Reset.EXE" (4dbb7dc1-0a26-4c69-84fc-78332a2f9b2e).
+    Reference: https://www.hexacorn.com/blog/2020/07/30/beyond-good-ol-run-key-part-125/
+  supported_platforms:
+  - windows
+  input_arguments:
+    debugger_command:
+      description: Program started by Windows in place of quser.exe. It must exit by itself.
+      type: string
+      default: C:\Windows\System32\cmd.exe /c exit
+  executor:
+    command: |
+      $ifeo = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\quser.exe"
+      New-Item -Path $ifeo -Force | Out-Null
+      New-ItemProperty -Path $ifeo -Name "Debugger" -Value "#{debugger_command}" -PropertyType String -Force | Out-Null
+      & "$env:SystemRoot\System32\query.exe" user
+      Start-Sleep -Seconds 2
+    cleanup_command: |
+      Remove-Item -Path "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\quser.exe" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
+- name: Terminal Server Utilities Registry Command Table Modification
+  auto_generated_guid: a8ded8f5-33d7-4118-80a6-95bad701e1b9
+  description: |
+    The Windows tools `change.exe`, `query.exe` and `reset.exe` read their subcommand to executable mapping from the
+    `HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\Utilities\<tool>` registry keys. Adding an entry makes these signed tools start an arbitrary program.
+    The test writes a throwaway value under the `query` key that maps a made-up subcommand to a benign binary, and removes it in the cleanup command.
+    No utility is executed. The keys can be protected by a restrictive ACL on some builds; if the write is denied the test reports the error.
+    Exercises the Sigma rule "Potential Persistence Via Terminal Server Utilities Registry Command Table" (46c49290-e9f9-41b8-8b9c-6f1b9f61ed40).
+    Reference: https://www.hexacorn.com/blog/2020/07/30/beyond-good-ol-run-key-part-125/
+  supported_platforms:
+  - windows
+  input_arguments:
+    subcommand_name:
+      description: Name of the throwaway entry created under the Utilities\query key.
+      type: string
+      default: AtomicTestCommand
+    subcommand_target:
+      description: Benign program the entry points to.
+      type: path
+      default: C:\Windows\System32\quser.exe
+  executor:
+    command: |
+      $key = "HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\Utilities\query"
+      New-ItemProperty -Path $key -Name "#{subcommand_name}" -Value "#{subcommand_target}" -PropertyType String -Force -ErrorAction Stop | Out-Null
+    cleanup_command: |
+      Remove-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\Utilities\query" -Name "#{subcommand_name}" -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
+- name: SPReview.exe Executed with the WuExecuted Argument
+  auto_generated_guid: dce98057-2fe6-42d1-ab44-047f6914131b
+  description: |
+    `spreview.exe`, the service pack review tool, copies the `SPReviewEnabler` value of `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Setup\Pending`
+    into a RunOnce value of the current user when it is started with `/WuExecuted` or `/WusaExecuted`.
+    The test runs a renamed copy of `cmd.exe` named `spreview.exe` with the `WuExecuted` string in the command line, so that no RunOnce value is written
+    and the test works on builds where the original binary is absent. The copy is removed by the cleanup command.
+    Exercises the Sigma rule "Potential RunOnce Persistence Via SPReview.EXE Execution" (3d82a36e-32af-4288-862e-f2c7c108145c).
+    Reference: https://www.hexacorn.com/blog/2019/10/24/beyond-good-ol-run-key-part-121/
+  supported_platforms:
+  - windows
+  input_arguments:
+    stub_path:
+      description: Location of the renamed copy of cmd.exe.
+      type: path
+      default: $env:TEMP\spreview.exe
+    argument:
+      description: Argument searched by the rule, WuExecuted or WusaExecuted.
+      type: string
+      default: /WuExecuted
+  executor:
+    command: |
+      Copy-Item -Path "$env:SystemRoot\System32\cmd.exe" -Destination "#{stub_path}" -Force
+      & "#{stub_path}" /c echo #{argument}
+    cleanup_command: |
+      Remove-Item -Path "#{stub_path}" -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: false
+- name: Dmcfghost.exe Executed by an Uncommon Parent Process
+  auto_generated_guid: 93e86e5e-34db-442f-858b-c4cd6ef40504
+  description: |
+    `dmcfghost.exe` is the host process of the push router client for OMA client provisioning. At start-up it loads the library named by the `TestDllPath2`
+    value of `HKLM\SOFTWARE\PushRouter\Test`, which makes it a signed loader when started by a user. The test starts the original binary from PowerShell
+    without that registry value, waits two seconds and stops it. No library is loaded.
+    The prerequisite fails on builds where the binary is absent.
+    Exercises the Sigma rule "Dmcfghost.EXE Execution By Uncommon Parent Process" (17d9d16c-0ed0-4fc9-a11e-0edb1c3c0ad6).
+    Reference: https://www.hexacorn.com/blog/2018/10/10/beyond-good-ol-run-key-part-91/
+  supported_platforms:
+  - windows
+  input_arguments:
+    binary_path:
+      description: Path of dmcfghost.exe.
+      type: path
+      default: C:\Windows\System32\dmcfghost.exe
+  dependency_executor_name: powershell
+  dependencies:
+  - description: |
+      dmcfghost.exe must exist.
+    prereq_command: |
+      if (Test-Path "#{binary_path}") {exit 0} else {exit 1}
+    get_prereq_command: |
+      Write-Host "dmcfghost.exe is not present on this build of Windows, the test cannot run."
+  executor:
+    command: |
+      $p = Start-Process -FilePath "#{binary_path}" -PassThru -WindowStyle Hidden
+      Start-Sleep -Seconds 2
+      if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction Ignore }
+    cleanup_command: |
+      Get-Process -Name dmcfghost -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: false
+- name: MATLAB.exe Batch Execution of a Script From an Uncommon Location
+  auto_generated_guid: a698b915-1a75-45eb-9163-c5c241d6c3bd
+  description: |
+    MATLAB runs a script given with `-r` or `-batch` and is used for proxy execution of code placed in a user writable directory.
+    The test does not need MATLAB. A renamed copy of `cmd.exe` named `MATLAB.exe` is started twice, once with `-batch` and a script path under `C:\Users\Public\`
+    and once with `-r` and a script path under `C:\Windows\Temp\`. The arguments are only echoed, no script is run. The copy is removed by the cleanup command.
+    Exercises the Sigma rule "MATLAB Batch Execution Of Script From Uncommon Location" (d4018f9f-424c-4b9e-8e09-21afaca76c75).
+  supported_platforms:
+  - windows
+  input_arguments:
+    stub_path:
+      description: Location of the renamed copy of cmd.exe.
+      type: path
+      default: $env:TEMP\MATLAB.exe
+    batch_script:
+      description: Script path passed with -batch.
+      type: path
+      default: C:\Users\Public\AtomicTest.m
+    run_script:
+      description: Script path passed with -r.
+      type: path
+      default: C:\Windows\Temp\AtomicTest.m
+  executor:
+    command: |
+      Copy-Item -Path "$env:SystemRoot\System32\cmd.exe" -Destination "#{stub_path}" -Force
+      & "#{stub_path}" /c echo -batch "#{batch_script}"
+      & "#{stub_path}" /c echo -r "run('#{run_script}')"
+    cleanup_command: |
+      Remove-Item -Path "#{stub_path}" -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: false
+- name: Child Process of a DefaultPack.exe Look-alike
+  auto_generated_guid: 62e005f6-f23b-4f66-9542-f7db4aabc9d8
+  description: |
+    `DefaultPack.exe` is a signed Microsoft binary that can start other programs, so any child process of it is unusual.
+    The test starts a renamed copy of `cmd.exe` named `DefaultPack.exe` that runs `whoami.exe` as its child. The copy is removed by the cleanup command.
+    Exercises the Sigma rule "Uncommon Child Process Of Defaultpack.EXE" (b2309017-4235-44fe-b5af-b15363011957).
+  supported_platforms:
+  - windows
+  input_arguments:
+    stub_path:
+      description: Location of the renamed copy of cmd.exe.
+      type: path
+      default: $env:TEMP\DefaultPack.exe
+  executor:
+    command: |
+      Copy-Item -Path "$env:SystemRoot\System32\cmd.exe" -Destination "#{stub_path}" -Force
+      & "#{stub_path}" /c whoami
+    cleanup_command: |
+      Remove-Item -Path "#{stub_path}" -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: false
+- name: Indirect Command Execution via a Program Compatibility Wizard (pcwrun.exe) Look-alike
+  auto_generated_guid: 0941ba6b-0489-439d-a9d1-63ebca0fc8d6
+  description: |
+    `pcwrun.exe`, the Program Compatibility Wizard launcher, starts the program it is given as argument and is used for indirect command execution.
+    The test starts a renamed copy of `cmd.exe` named `pcwrun.exe` that runs `whoami.exe` as its child, so that no wizard window is opened.
+    The copy is removed by the cleanup command.
+    Exercises the Sigma rule "Indirect Command Execution By Program Compatibility Wizard" (b97cd4b1-30b8-4a9d-bd72-6293928d52bc).
+  supported_platforms:
+  - windows
+  input_arguments:
+    stub_path:
+      description: Location of the renamed copy of cmd.exe.
+      type: path
+      default: $env:TEMP\pcwrun.exe
+  executor:
+    command: |
+      Copy-Item -Path "$env:SystemRoot\System32\cmd.exe" -Destination "#{stub_path}" -Force
+      & "#{stub_path}" /c whoami
+    cleanup_command: |
+      Remove-Item -Path "#{stub_path}" -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: false
+- name: Msdt.exe Started With the PCWDiagnostic Answer File Argument
+  auto_generated_guid: 035c6f7d-a73d-4fd0-a684-fca2ea62da3b
+  description: |
+    `msdt.exe` accepts an answer file with `-af`. The Program Compatibility Wizard starts it with `C:\WINDOWS\diagnostics\index\PCWDiagnostic.xml`
+    and an attacker can start it directly to run a diagnostic pack without the wizard. A direct start opens the troubleshooting wizard and `msdt.exe` is
+    deprecated and absent on recent Windows builds, so the test uses a renamed copy of `cmd.exe` named `msdt.exe` that only echoes the arguments. The copy is removed by the cleanup command.
+    Exercises the Sigma rule "MSDT Execution Via Answer File" (9c8c7000-3065-44a8-a555-79bcba5d9955).
+  supported_platforms:
+  - windows
+  input_arguments:
+    stub_path:
+      description: Location of the renamed copy of cmd.exe.
+      type: path
+      default: $env:TEMP\msdt.exe
+    answer_file:
+      description: Answer file argument searched by the rule.
+      type: path
+      default: C:\WINDOWS\diagnostics\index\PCWDiagnostic.xml
+  executor:
+    command: |
+      Copy-Item -Path "$env:SystemRoot\System32\cmd.exe" -Destination "#{stub_path}" -Force
+      & "#{stub_path}" /c echo -af "#{answer_file}"
+    cleanup_command: |
+      Remove-Item -Path "#{stub_path}" -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: false
+- name: Child Process of an AppVLP.exe Look-alike
+  auto_generated_guid: d017481a-ab4a-4ee4-a114-f10dfeee9b9f
+  description: |
+    `AppVLP.exe`, the Microsoft Application Virtualization launcher shipped with Office, starts the program given as argument and is used for proxy execution.
+    The test starts a renamed copy of `cmd.exe` named `AppVLP.exe` that runs `whoami.exe` as its child. Office is not required. The copy is removed by the cleanup command.
+    Exercises the Sigma rule "Uncommon Child Process Of Appvlp.EXE" (9c7e131a-0f2c-4ae0-9d43-b04f4e266d43).
+  supported_platforms:
+  - windows
+  input_arguments:
+    stub_path:
+      description: Location of the renamed copy of cmd.exe.
+      type: path
+      default: $env:TEMP\AppVLP.exe
+  executor:
+    command: |
+      Copy-Item -Path "$env:SystemRoot\System32\cmd.exe" -Destination "#{stub_path}" -Force
+      & "#{stub_path}" /c whoami
+    cleanup_command: |
+      Remove-Item -Path "#{stub_path}" -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: false
