@@ -507,3 +507,32 @@ atomic_tests:
       del users.csv >nul 2>&1
     name: command_prompt
     elevation_required: false
+- name: Install the RSAT Active Directory Tools from the Command Line
+  auto_generated_guid: 785b89d2-025a-41c4-85b5-bff1ac91d366
+  description: |
+    Emulates the installation of the Remote Server Administration Tools for Active Directory from the command line, a step ransomware operators take on a workstation
+    to get the Active Directory module before enumerating the domain. The test runs `dism.exe /Online /Add-Capability` for `Rsat.ActiveDirectory.DS-LDS.Tools` and a PowerShell
+    `Install-WindowsFeature RSAT-AD-PowerShell` command (valid on Windows Server only). `/LimitAccess` keeps DISM from contacting Windows Update, so on a host without a local source
+    the install fails quickly while the command lines are still logged. The existing tests only install the capability from a dependency, not from an executor.
+    Cleanup removes the capability if it was installed.
+    Exercises the Sigma rule "Potential Domain Reconnaissance Preparation Via RSAT Active Directory Tools Installation" (id 22f8f03e-b588-4b91-a723-0da21f59daa3).
+    References: https://learn.microsoft.com/en-us/windows-server/administration/install-remote-server-administration-tools and https://securelist.com/the-gentlemen-raas/120447/
+  supported_platforms:
+  - windows
+  input_arguments:
+    capability_name:
+      description: Name of the Windows capability to add.
+      type: string
+      default: Rsat.ActiveDirectory.DS-LDS.Tools~~~~0.0.1.0
+    dism_options:
+      description: Additional DISM options, /LimitAccess prevents contacting Windows Update.
+      type: string
+      default: /LimitAccess
+  executor:
+    command: |
+      dism.exe /Online /Add-Capability /CapabilityName:#{capability_name} #{dism_options}
+      powershell.exe -NoProfile -Command "Install-WindowsFeature RSAT-AD-PowerShell"
+    cleanup_command: |
+      dism.exe /Online /Remove-Capability /CapabilityName:#{capability_name} >nul 2>&1
+    name: command_prompt
+    elevation_required: true
