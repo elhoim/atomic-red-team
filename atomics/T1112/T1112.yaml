@@ -1499,3 +1499,210 @@ atomic_tests:
       Remove-Item -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Print\Printers\#{printer_name}" -Recurse -Force -ErrorAction Ignore
     name: powershell
     elevation_required: true
+- name: StartupApproved Registry Value Written by a Non-Shell Process
+  auto_generated_guid: d229c9a9-7303-4d17-915d-8c0b0c5b70b3
+  description: |
+    The `Explorer\StartupApproved\Run` registry key holds the enabled or disabled state of each autostart entry shown on the Startup tab of Task Manager.
+    A process other than Explorer, Task Manager or the Settings app that writes it can silently disable (or re-enable) the autostart of another program.
+    The test uses `reg.exe` to write a throwaway binary value (state 03, disabled) under the current user key and removes it in the cleanup command.
+    Exercises the Sigma rule "Startup Approved Registry Value Modified By Uncommon Process" (2d905f4d-bac4-40f5-93c8-8ee4bdc63db5).
+    Reference: https://www.hexacorn.com/blog/2019/02/23/beyond-good-ol-run-key-part-104/
+  supported_platforms:
+  - windows
+  input_arguments:
+    value_name:
+      description: Name of the throwaway value.
+      type: string
+      default: AtomicTestStartupEntry
+    value_data:
+      description: Binary data of the value, 03 followed by zeros means disabled.
+      type: string
+      default: '030000000000000000000000'
+  executor:
+    command: |
+      reg.exe add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" /v "#{value_name}" /t REG_BINARY /d #{value_data} /f
+    cleanup_command: |
+      reg.exe delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" /v "#{value_name}" /f >nul 2>&1
+    name: command_prompt
+    elevation_required: false
+- name: Windows Update Test Key Value Set
+  auto_generated_guid: e19b0489-0ccb-4a96-9cff-4e29bd0777f5
+  description: |
+    The Windows Update client reads the undocumented `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Test` key to enable internal test features
+    (for example values that name libraries to load). The key does not exist on production systems.
+    The test creates the key and sets one made-up value that the Windows Update client ignores, then removes the key in the cleanup command.
+    Exercises the Sigma rule "Potential Windows Update Test Mode Abuse Via Registry" (ee3e25f4-4df1-4783-85ab-1a5c8cab8fe6).
+    Reference: https://www.hexacorn.com/blog/2020/09/06/beyond-good-ol-run-key-part-127-testhooks-bonus/
+  supported_platforms:
+  - windows
+  input_arguments:
+    value_name:
+      description: Name of the made-up value written under the Test key.
+      type: string
+      default: AtomicTestValue
+  executor:
+    command: |
+      reg.exe add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Test" /v "#{value_name}" /t REG_SZ /d "AtomicTest" /f
+    cleanup_command: |
+      reg.exe delete "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Test" /f >nul 2>&1
+    name: command_prompt
+    elevation_required: true
+- name: Service Disabled via Registry by a SolarWinds-named Process
+  auto_generated_guid: 9b9c001e-5dbc-4d41-a920-dcae4f6f0b4f
+  description: |
+    UNC2452 (the SolarWinds intrusion) used a trojanised SolarWinds Orion process to set the `Start` value of security services to 4 (disabled).
+    The test creates a throwaway service key without a binary, copies `reg.exe` to a file named `SolarWinds.Administration.exe` and uses the copy to
+    set `Start` to `4` (DWORD) under that key. No real service is changed. The copy and the key are removed by the cleanup command.
+    Exercises the Sigma rule "Suspicious Service Disabled Via Registry By SolarWinds Orion Process" (a26bdbd1-bbef-43d2-82e1-9158196e1280).
+    References: https://cloud.google.com/blog/topics/threat-intelligence/evasive-attacker-leverages-solarwinds-supply-chain-compromises-with-sunburst-backdoor and https://www.security.com/threat-intelligence/solarwinds-attacks-stealthy-attackers-attempted-evade-detection
+  supported_platforms:
+  - windows
+  input_arguments:
+    stub_path:
+      description: Location of the renamed copy of reg.exe.
+      type: path
+      default: $env:TEMP\SolarWinds.Administration.exe
+    service_name:
+      description: Name of the throwaway service key.
+      type: string
+      default: AtomicTestSvc
+  executor:
+    command: |
+      $svc = "HKLM\SYSTEM\CurrentControlSet\Services\#{service_name}"
+      reg.exe add $svc /v Start /t REG_DWORD /d 3 /f | Out-Null
+      Copy-Item -Path "$env:SystemRoot\System32\reg.exe" -Destination "#{stub_path}" -Force
+      & "#{stub_path}" add $svc /v Start /t REG_DWORD /d 4 /f
+    cleanup_command: |
+      Remove-Item -Path "#{stub_path}" -Force -ErrorAction Ignore
+      reg.exe delete "HKLM\SYSTEM\CurrentControlSet\Services\#{service_name}" /f 2>$null | Out-Null
+    name: powershell
+    elevation_required: true
+- name: Uninstall Entry Hidden via the SystemComponent Registry Value
+  auto_generated_guid: 7f9d429c-ec4b-4b84-b730-c14130dd021d
+  description: |
+    Windows omits `Uninstall` entries that have `SystemComponent` set to 1 from "Programs and Features". Attackers (and tools such as Hide From Uninstall List)
+    use it to hide dropped remote management or remote access software.
+    The test creates a throwaway `Uninstall` key with a display name and sets `SystemComponent` to `1` (DWORD) with `reg.exe`. The key is removed by the cleanup command.
+    Exercises the Sigma rule "Potential Installed Program Concealment Via SystemComponent Registry Value" (7cc00add-54f5-4ed1-906c-abb697e26e41).
+    References: https://www.huntress.com/blog/daisy-chaining-rogue-rmm-tools and https://www.sordum.org/11081/hide-from-uninstall-list-v1-1/
+  supported_platforms:
+  - windows
+  input_arguments:
+    key_name:
+      description: Name of the throwaway Uninstall subkey.
+      type: string
+      default: AtomicTestApp
+  executor:
+    command: |
+      reg.exe add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\#{key_name}" /v DisplayName /t REG_SZ /d "Atomic Test App" /f
+      reg.exe add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\#{key_name}" /v SystemComponent /t REG_DWORD /d 1 /f
+    cleanup_command: |
+      reg.exe delete "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\#{key_name}" /f >nul 2>&1
+    name: command_prompt
+    elevation_required: true
+- name: Mandatory User Profile Hive (NTUSER.MAN) Creation
+  auto_generated_guid: ef101e7b-5584-423b-a81f-443c42f9765c
+  description: |
+    When an `NTUSER.MAN` file exists in a profile directory, Windows loads it as the read-only user hive of a mandatory profile instead of `NTUSER.DAT`
+    at the next logon. A dropped hive that contains Run keys gives persistence without a live registry write.
+    The test writes a text file named `NTUSER.MAN` in a throwaway directory under `C:\Users\Public`, which is not the profile of any account, so no logon
+    loads it. The directory is removed by the cleanup command.
+    Exercises the Sigma rule "Potential Persistence Via Mandatory User Profile Hive Creation" (bd0b208d-d48d-42b2-ad0c-dd6aefd88012).
+    References: https://deceptiq.com/blog/ntuser-man-registry-persistence and https://www.praetorian.com/blog/corrupting-the-hive-mind-persistence-through-forgotten-windows-internals/
+  supported_platforms:
+  - windows
+  input_arguments:
+    profile_dir:
+      description: Throwaway directory that receives the file. It must be under C:\Users.
+      type: path
+      default: C:\Users\Public\AtomicTestProfile
+  executor:
+    command: |
+      New-Item -Path "#{profile_dir}" -ItemType Directory -Force | Out-Null
+      Set-Content -Path "#{profile_dir}\NTUSER.MAN" -Value "AtomicTest placeholder, not a registry hive"
+    cleanup_command: |
+      Remove-Item -Path "#{profile_dir}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: false
+- name: Service ImagePath Set to a Command Interpreter for a Default Service Name
+  auto_generated_guid: a391d8e8-e271-4135-a3d3-ae73bb767f6b
+  description: |
+    Attackers modify the `ImagePath` of a default Windows service so that the service control manager starts a living-off-the-land binary instead of the service.
+    The existing test of this technique targets the `Fax` service, which the Sigma rule does not list. This test uses `IsmServ`, a default server service
+    that does not exist on Windows client builds, so no real service is changed: the prerequisite fails if a `IsmServ` service key already exists.
+    The test creates the throwaway key, sets `ImagePath` to a `cmd.exe` command line that is never run (the key has no `Start` or `Type` value) and removes the key in the cleanup command.
+    Exercises the Sigma rule "Potential Privilege Escalation Via Default Service ImagePath Modification" (5adcf019-d057-44c8-97aa-0f8d63627af9).
+  supported_platforms:
+  - windows
+  input_arguments:
+    service_name:
+      description: Name of a default service from the rule list that is not installed on the system (IsmServ, NtFrs, sacsvr, TieringEngineService).
+      type: string
+      default: IsmServ
+    image_path:
+      description: Value written to ImagePath, it contains a command interpreter.
+      type: string
+      default: C:\Windows\System32\cmd.exe /c echo AtomicTest
+  dependency_executor_name: powershell
+  dependencies:
+  - description: |
+      The throwaway service key must not exist.
+    prereq_command: |
+      if (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\#{service_name}") {exit 1} else {exit 0}
+    get_prereq_command: |
+      Write-Host "The service #{service_name} exists, choose another service name that is not installed."
+  executor:
+    command: |
+      $svc = "HKLM:\SYSTEM\CurrentControlSet\Services\#{service_name}"
+      New-Item -Path $svc -Force | Out-Null
+      New-ItemProperty -Path $svc -Name "ImagePath" -Value "#{image_path}" -PropertyType ExpandString -Force | Out-Null
+    cleanup_command: |
+      $svc = "HKLM:\SYSTEM\CurrentControlSet\Services\#{service_name}"
+      if ((Get-ItemProperty -Path $svc -ErrorAction Ignore).ImagePath -eq "#{image_path}") { Remove-Item -Path $svc -Recurse -Force -ErrorAction Ignore }
+    name: powershell
+    elevation_required: true
+- name: DCOM AppID RunAs Value Set to Interactive User
+  auto_generated_guid: e943e688-64ea-4770-8482-c2f49d2a9ea7
+  description: |
+    RemoteMonologue sets the `RunAs` value of a DCOM application identifier to `Interactive User` so that the DCOM server is activated in the session
+    of the logged-on user and coerces an NTLM authentication from that user.
+    The test creates a throwaway `AppID` key with a random-looking GUID that no COM class uses and sets `RunAs` to `Interactive User` with `reg.exe`.
+    No DCOM object is activated. The key is removed by the cleanup command.
+    Exercises the Sigma rule "Potential RemoteMonologue Activity - DCOM AppID RunAs Set To Interactive User" (96edd4d0-0a0b-4970-bf7c-0a5ffbf6f915).
+    References: https://www.ibm.com/think/x-force/remotemonologue-weaponizing-dcom-ntlm-authentication-coercions and https://learn.microsoft.com/en-us/windows/win32/com/runas
+  supported_platforms:
+  - windows
+  input_arguments:
+    appid:
+      description: GUID of the throwaway AppID key, no COM class refers to it.
+      type: string
+      default: '{7a1c0f5e-3b2d-4c6a-9e84-5d1f0a2b3c47}'
+  executor:
+    command: |
+      reg.exe add "HKLM\SOFTWARE\Classes\AppID\#{appid}" /v RunAs /t REG_SZ /d "Interactive User" /f
+    cleanup_command: |
+      reg.exe delete "HKLM\SOFTWARE\Classes\AppID\#{appid}" /f >nul 2>&1
+    name: command_prompt
+    elevation_required: true
+- name: Driver Signing Policy BehaviorOnFailedVerify Weakened
+  auto_generated_guid: 54dd91e2-8994-4a24-8a6c-0a997eb96992
+  description: |
+    The `BehaviorOnFailedVerify` value of `HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Driver Signing` implements the legacy "Code signing for driver packages" policy:
+    2 blocks unsigned driver packages, 0 (ignore) and 1 (warn) let installation proceed. Lowering it prepares the loading of unsigned drivers.
+    The test sets the value to `1` and removes the value in the cleanup command.
+    Exercises the Sigma rule "Potential Driver Signing Policy Downgrade Via BehaviorOnFailedVerify Registry Value" (af782c6f-00fd-4667-bc40-45cfb7dca8f0).
+    Reference: https://github.com/elastic/detection-rules/blob/f4ef34b1c996da53880053dd497ca546c1b0bbfa/rules/windows/defense_evasion_code_signing_policy_modification_registry.toml
+  supported_platforms:
+  - windows
+  input_arguments:
+    behavior:
+      description: Value written, 0 means ignore and 1 means warn.
+      type: integer
+      default: 1
+  executor:
+    command: |
+      reg.exe add "HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Driver Signing" /v BehaviorOnFailedVerify /t REG_DWORD /d #{behavior} /f
+    cleanup_command: |
+      reg.exe delete "HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Driver Signing" /v BehaviorOnFailedVerify /f >nul 2>&1
+    name: command_prompt
+    elevation_required: true
