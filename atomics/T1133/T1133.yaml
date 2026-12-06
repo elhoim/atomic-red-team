@@ -42,3 +42,58 @@ atomic_tests:
       $extList = #{extension_id}
       foreach ($extension in $extList) {
       Remove-Item -Path "HKLM:\Software\Wow6432Node\Google\Chrome\Extensions\$extension" -ErrorAction Ignore}
+- name: Overlay VPN Client Enrolment and Service Exposure Command Lines (Tailscale, NetBird, ZeroTier)
+  auto_generated_guid: ba90221e-05c0-4f65-9679-5935f57d931c
+  description: |
+    Emulates the command lines that attackers use to enrol a victim host into an overlay VPN or to expose a local service
+    through it: `tailscale.exe up --auth-key`, `netbird.exe up --setup-key` and `zerotier-cli.exe join`. The overlay networks
+    give remote access that bypasses the perimeter. The clients are not installed by the test. It copies the harmless
+    `cmd.exe` under the three client names into a temp folder and runs each copy with `/c echo` and the arguments, so only
+    the process image names and command lines are produced and no connection is made. The keys are dummy values.
+    Cleanup deletes the folder.
+    Sigma rule: Potential Overlay VPN Enrolment Or Service Exposure Via Command Line (d4ad8c6f-06ad-4945-b3f2-dffb48cdb744).
+    References: https://github.com/LOTTunnels/LOTTunnels.github.io/blob/d6fc42602ff543595b49b6f735f1e353be66bc35/_lottunnels/Binaries/tailscale.md and https://tailscale.com/kb/1080/cli
+  supported_platforms:
+  - windows
+  input_arguments:
+    work_dir:
+      description: Folder that receives the renamed copies of cmd.exe.
+      type: path
+      default: $env:TEMP\atomic_overlay_vpn
+  executor:
+    command: |
+      New-Item -ItemType Directory -Path "#{work_dir}" -Force | Out-Null
+      foreach ($name in "tailscale.exe","netbird.exe","zerotier-cli.exe") {
+        Copy-Item -Path "$env:SystemRoot\System32\cmd.exe" -Destination "#{work_dir}\$name" -Force
+      }
+      & "#{work_dir}\tailscale.exe" /c echo up --auth-key tskey-auth-ATOMICDUMMY
+      & "#{work_dir}\netbird.exe" /c echo up --setup-key 00000000-0000-0000-0000-000000000000
+      & "#{work_dir}\zerotier-cli.exe" /c echo join 0000000000000000
+    cleanup_command: |
+      Remove-Item -Path "#{work_dir}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+- name: Remote Access Tool - TeamViewer Desktop Session Process Command Line
+  auto_generated_guid: a675e6ba-d9ce-455a-a980-8eed369d2cb6
+  description: |
+    Emulates the process tree that TeamViewer creates when a remote session starts on a Windows host:
+    `TeamViewer_Service.exe` starts `TeamViewer_Desktop.exe --IPCport 5939 --Module 1`. TeamViewer is not installed by the
+    test. It copies `powershell.exe` as `TeamViewer_Service.exe` and the harmless `whoami.exe` as `TeamViewer_Desktop.exe` into
+    a temp folder, and starts the renamed `TeamViewer_Desktop.exe` from the renamed service with the same arguments.
+    No connection is made, and cleanup deletes the folder.
+    Sigma rule: Remote Access Tool - Team Viewer Session Started On Windows Host (ab70c354-d9ac-4e11-bbb6-ec8e3b153357).
+  supported_platforms:
+  - windows
+  input_arguments:
+    work_dir:
+      description: Folder that receives the renamed binaries.
+      type: path
+      default: $env:TEMP\atomic_teamviewer
+  executor:
+    command: |
+      New-Item -ItemType Directory -Path "#{work_dir}" -Force | Out-Null
+      Copy-Item -Path "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Destination "#{work_dir}\TeamViewer_Service.exe" -Force
+      Copy-Item -Path "$env:SystemRoot\System32\whoami.exe" -Destination "#{work_dir}\TeamViewer_Desktop.exe" -Force
+      & "#{work_dir}\TeamViewer_Service.exe" -NoProfile -NonInteractive -Command "& '#{work_dir}\TeamViewer_Desktop.exe' --IPCport 5939 --Module 1"
+    cleanup_command: |
+      Remove-Item -Path "#{work_dir}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
