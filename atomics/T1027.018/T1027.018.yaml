@@ -62,3 +62,33 @@ atomic_tests:
         $hiddentarget = "$env:TEMP\calc" + [char]0x200D + ".exe"
         Stop-Process -Name "calc*" -ErrorAction Ignore
         Remove-Item $hiddentarget -ErrorAction Ignore
+  - name: Execute Renamed Binaries with Zero-Width Unicode Characters in the Image Name
+    auto_generated_guid: 62277f21-a42f-475a-bf75-ea61a20012de
+    description: |
+      Emulates the use of invisible Unicode characters in an executable name to hide it from a reader. The test copies `cmd.exe` to the temporary folder under names that contain one of
+      U+200B (zero width space), U+200C (zero width non-joiner), U+200D (zero width joiner), U+2060 (word joiner) or U+FEFF (zero width no-break space), and runs each copy with `/c exit`.
+      The existing tests only create files, none runs a process whose image name holds these characters. Cleanup deletes the copies.
+      Exercises the Sigma rule "Potential Process Masquerading via Invisible Zero-Width Unicode in Image Path" (id 21825281-f6d7-4996-99ee-39796a282dec).
+      References: https://github.com/redcanaryco/atomic-red-team/blob/388942adbd9641f4dfdcf079d7efe9a75ec0ac43/atomics/T1027.018/T1027.018.md and https://web.archive.org/web/20261023025036/https://www.koi.ai/blog/glassworm-first-self-propagating-worm-using-invisible-code-hits-openvsx-marketplace
+    supported_platforms:
+    - windows
+    input_arguments:
+      work_dir:
+        description: Directory the renamed copies are created in.
+        type: path
+        default: $env:TEMP
+      code_points:
+        description: Comma separated hexadecimal code points inserted in the file name.
+        type: string
+        default: 200B,200C,200D,2060,FEFF
+    executor:
+      command: |
+        foreach ($cp in "#{code_points}".Split(',')) {
+          $char = [char][Convert]::ToInt32($cp, 16)
+          $copy = Join-Path "#{work_dir}" ("atomic_zw_" + $char + "note.exe")
+          Copy-Item "$env:windir\System32\cmd.exe" $copy -Force
+          & $copy /c exit
+        }
+      cleanup_command: |
+        Get-ChildItem -Path "#{work_dir}" -Filter "atomic_zw_*note.exe" -Force -ErrorAction Ignore | Remove-Item -Force -ErrorAction Ignore
+      name: powershell
