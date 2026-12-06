@@ -117,3 +117,52 @@ atomic_tests:
       echo "exit code: $? (139 means the glibc is vulnerable to CVE-2023-4911)"
     cleanup_command: |
       echo "Nothing to clean up"
+- name: Print Spooler SPL File Written by an Uncommon Process
+  auto_generated_guid: 52877c96-9202-49a7-b506-c91643bd1119
+  description: |
+    Emulates the file write used by PrintDemon style Print Spooler privilege escalations (CVE-2020-1048, CVE-2020-1337), where a process other than the spooler writes
+    a `.SPL` spool file into `C:\Windows\System32\spool\PRINTERS`. The test writes a text file named `99999.SPL` from PowerShell. The file is not a valid spool job and is deleted in cleanup.
+    Exercises the Sigma rule "Potential Print Spooler Exploitation - SPL File Created By Uncommon Process" (id 2efaa747-3c04-43e8-9746-feafbb41752a).
+    References: https://windows-internals.com/printdemon-cve-2020-1048/ and https://www.safebreach.com/blog/how-we-bypassed-cve-2020-1048-patch-and-got-cve-2020-1337/
+  supported_platforms:
+  - windows
+  input_arguments:
+    spl_path:
+      description: Path of the spool file written by the test.
+      type: path
+      default: C:\Windows\System32\spool\PRINTERS\99999.SPL
+  executor:
+    command: |
+      Set-Content -Path "#{spl_path}" -Value "Atomic Red Team test file, not a spool job"
+    cleanup_command: |
+      Remove-Item "#{spl_path}" -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
+- name: MPDW-constraints.js Written in a DriverStore FileRepository Tree (GooseEgg CVE-2022-38028)
+  auto_generated_guid: dec09b48-61a9-4ada-b0ce-5903f88c9412
+  description: |
+    Emulates the file write of the GooseEgg tool used by APT28 to exploit CVE-2022-38028: the tool copies the Print Spooler driver store files to a new directory tree
+    and overwrites `MPDW-constraints.js` in a path that ends in `\Windows\System32\DriverStore\FileRepository\<package>\`.
+    The test writes an `MPDW-constraints.js` file with harmless content into a copied-tree path under `C:\ProgramData`, and nothing in the real DriverStore is modified.
+    Cleanup removes the tree.
+    Exercises the Sigma rule "Suspicious Modification Of Print To PDF MPDW-constraints.js - CVE-2022-38028 Exploitation" (id d9ff1582-dc4e-4ef9-b9a9-7d8ee5d1d9ab).
+    References: https://www.microsoft.com/en-us/security/blog/2024/04/22/analyzing-forest-blizzards-custom-post-compromise-tool-for-exploiting-cve-2022-38028-to-obtain-credentials/ and https://github.com/elastic/detection-rules/blob/f4ef34b1c996da53880053dd497ca546c1b0bbfa/rules/windows/privilege_escalation_exploit_cve_202238028.toml
+  supported_platforms:
+  - windows
+  input_arguments:
+    tree_root:
+      description: Root directory of the copied tree, the path below it mirrors the real driver store location.
+      type: path
+      default: C:\ProgramData\AtomicGooseEgg
+    package_dir:
+      description: Name of the driver package directory under FileRepository.
+      type: string
+      default: prnms009.inf_amd64_atomic
+  executor:
+    command: |
+      $dir = "#{tree_root}\Windows\System32\DriverStore\FileRepository\#{package_dir}"
+      New-Item -ItemType Directory -Force -Path $dir | Out-Null
+      Set-Content -Path "$dir\MPDW-constraints.js" -Value "// Atomic Red Team test file"
+    cleanup_command: |
+      Remove-Item -Recurse -Force "#{tree_root}" -ErrorAction Ignore
+    name: powershell
