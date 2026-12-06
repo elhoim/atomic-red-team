@@ -1019,6 +1019,7 @@ atomic_tests:
     Only an attribute is changed (never the ACL), so SDProp has nothing new to propagate. The original description is saved and restored by the cleanup.
     Requires a Domain Admin on a domain controller, "Audit Directory Service Changes" and a SACL on the AdminSDHolder object (both are set by the prerequisites).
     Sigma rule exercised: Suspicious AdminSDHolder Object Modification (win_security_adminsdholder_object_modification).
+    References: https://adsecurity.org/?p=1906 and https://github.com/elastic/detection-rules/blob/f4ef34b1c996da53880053dd497ca546c1b0bbfa/rules/windows/persistence_ad_adminsdholder.toml
   supported_platforms:
   - windows
   input_arguments:
@@ -1097,6 +1098,7 @@ atomic_tests:
     The group is neither Domain Admins nor Domain Users, so the member add is logged with the SYSTEM SID as the subject (event 4728). Cleanup removes the task, the group and the user.
     Requires a Domain Admin on a domain controller and "Audit Security Group Management" (set by the prerequisites).
     Sigma rule exercised: Domain Group Member Added By SYSTEM Account (win_security_domain_group_member_added_by_system_account).
+    References: https://github.com/elastic/detection-rules/blob/f4ef34b1c996da53880053dd497ca546c1b0bbfa/rules/windows/persistence_group_modification_by_system.toml and https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4728
   supported_platforms:
   - windows
   input_arguments:
@@ -1165,6 +1167,7 @@ atomic_tests:
     and as a directory object change of `userAccountControl` (event 5136, value 66050). The cleanup removes the user.
     Requires a Domain Admin on a domain controller, "Audit User Account Management", "Audit Directory Service Changes" and a SACL on the user container (set by the prerequisites).
     Sigma rule exercised: Potential Persistence Via Account Password Set To Never Expire (win_security_account_password_set_to_never_expire).
+    References: https://www.cert.ssi.gouv.fr/uploads/guide-ad.html#dont_expire and https://github.com/elastic/detection-rules/blob/f4ef34b1c996da53880053dd497ca546c1b0bbfa/rules/windows/persistence_dontexpirepasswd_account.toml
   supported_platforms:
   - windows
   input_arguments:
@@ -1242,6 +1245,7 @@ atomic_tests:
     for values longer than 9 characters, the 16th to 1) and the cleanup restores the original value (or clears the attribute). SDProp runs every 60 minutes, so the change is reverted before it can take effect.
     Requires an Enterprise Admin on a domain controller, "Audit Directory Service Changes" and a SACL on the Directory Service object (set by the prerequisites).
     Sigma rule exercised: Suspicious AdminSDHolder SDProp Exclusion Added Via dSHeuristics (win_security_dsheuristics_sdprop_exclusion_added).
+    References: https://cert.cyber.gouv.fr/uploads/ad_checklist.html#vuln_dsheuristics_bad and https://adsecurity.org/?p=5044
   supported_platforms:
   - windows
   dependency_executor_name: powershell
@@ -1318,6 +1322,7 @@ atomic_tests:
     The original descriptions are saved and restored by the cleanup. Adding a member to these groups is not what this test does: it only changes the group object.
     Requires a Domain Admin (Enterprise Admin for the universal groups) on a domain controller and "Audit Security Group Management" (set by the prerequisites).
     Sigma rule exercised: Potential Privileged Domain Security Group Manipulation (win_security_privileged_domain_group_changed).
+    References: https://www.ultimatewindowssecurity.com/securitylog/encyclopedia/event.aspx?eventID=4737 and https://www.ultimatewindowssecurity.com/securitylog/encyclopedia/event.aspx?eventID=4755
   supported_platforms:
   - windows
   input_arguments:
