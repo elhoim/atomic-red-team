@@ -15,3 +15,30 @@ atomic_tests:
         sh /tmp/image.png
       cleanup_command: |
         rm -f /tmp/image.png
+  - name: Windows Executable Written With A Document Or Media Extension
+    auto_generated_guid: 624c5083-188e-4759-8667-3f03de17e632
+    description: |
+      Copies a genuine Windows executable (`whoami.exe`) to files named `invoice.pdf`, `image.png` and `notes.txt`, so that
+      Sysmon reports a PE file with a document or media extension (event 29, FileExecutableDetected). Cleanup removes the
+      files.
+      Sigma rule: Potential Masquerading - Executable Content Written To File With Media Or Document Extension.
+      Reference: https://learn.microsoft.com/en-us/sysinternals/downloads/sysmon
+    supported_platforms:
+    - windows
+    input_arguments:
+      work_dir:
+        description: 'Throwaway folder that receives the files.'
+        type: path
+        default: 'C:\Users\Public\AtomicRedTeam\MaskedExe'
+      source_exe:
+        description: 'Executable that is copied.'
+        type: path
+        default: 'C:\Windows\System32\whoami.exe'
+    executor:
+      command: |
+        New-Item -ItemType Directory -Path "#{work_dir}" -Force | Out-Null
+        foreach ($n in 'invoice.pdf','image.png','notes.txt') { Copy-Item -Path "#{source_exe}" -Destination "#{work_dir}\$n" -Force }
+      cleanup_command: |
+        Remove-Item -Path "#{work_dir}" -Recurse -Force -ErrorAction Ignore
+      name: powershell
+      elevation_required: false
