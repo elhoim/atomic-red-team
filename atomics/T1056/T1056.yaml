@@ -34,7 +34,8 @@ atomic_tests:
     command: |
       sudo timeout 5 bpftrace -e 'uprobe:#{libpam_path}:pam_get_authtok { printf("pam_get_authtok called by %s\n", comm); }' || true
     cleanup_command: |
-      sudo pkill -x bpftrace || true
+      # The probe is bounded by timeout 5 and ends by itself, nothing to stop
+      true
 - name: Run A Renamed Binary Named pamspy
   auto_generated_guid: 89744edc-ce38-43f5-9cbb-f9dc2ad9d598
   description: |
