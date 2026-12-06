@@ -1,0 +1,185 @@
+attack_technique: T1556
+display_name: "Modify Authentication Process"
+atomic_tests:
+- name: Explicit Certificate Mapping Added With a Strong Issuer and Serial Number (altSecurityIdentities)
+  auto_generated_guid: 921a0d26-400d-4502-ad61-cfc78f11079a
+  description: |
+    Adds a strong explicit certificate mapping (`X509:<I>issuer<SR>serial`) to the `altSecurityIdentities` attribute of a throwaway user. Writing this attribute lets a certificate authenticate as the account
+    (ESC14 and other AD CS abuses) and is only expected from certificate administrators. The test creates a disabled user in `CN=Users`, adds the mapping and removes the user in the cleanup.
+    The issuer and serial are fake, no certificate is involved.
+    Requires a Domain Admin on a domain controller, "Audit Directory Service Changes" and a SACL auditing Write Property on the user container (both are set by the prerequisites).
+    Sigma rule exercised: Potential Active Directory Explicit Certificate Mapping Abuse (win_security_ad_altsecurityidentities_modified). The mapping is strong, so the weak mapping rule does not match.
+  supported_platforms:
+  - windows
+  input_arguments:
+    user_name:
+      description: "Name of the throwaway user"
+      type: string
+      default: "atomic-altsecid"
+    mapping:
+      description: "Strong mapping value added to altSecurityIdentities"
+      type: string
+      default: "X509:<I>DC=invalid,CN=Atomic Test CA<SR>1200000000ac11000000002b"
+  dependency_executor_name: powershell
+  dependencies:
+  - description: |
+      PowerShell module ActiveDirectory and an Active Directory domain reachable from this host (run on a domain controller as a Domain Admin)
+    prereq_command: |
+      Try {
+        Import-Module ActiveDirectory -ErrorAction Stop | Out-Null
+        Get-ADDomain -ErrorAction Stop | Out-Null
+        exit 0
+      } Catch {
+        exit 1
+      }
+    get_prereq_command: |
+      if ((Get-CimInstance -ClassName Win32_OperatingSystem).ProductType -eq 1) {
+        Add-WindowsCapability -Name (Get-WindowsCapability -Name RSAT.ActiveDirectory.DS* -Online).Name -Online
+      } else {
+        Install-WindowsFeature RSAT-AD-PowerShell
+      }
+      Write-Host "An Active Directory domain and Domain Admin rights are also required, this cannot be installed automatically."
+  - description: |
+      The advanced audit policy subcategory "Directory Service Changes" must audit successful events
+    prereq_command: |
+      if ((auditpol /get /subcategory:"Directory Service Changes") -match "Success") { exit 0 } else { exit 1 }
+    get_prereq_command: |
+      auditpol /set /subcategory:"Directory Service Changes" /success:enable
+  - description: |
+      An auditing SACL (Everyone, Success, WriteProperty, this object and all descendants) must exist on the CN=Users container of the domain (the test user is created there and inherits the rule), so that the Directory Service Changes or Access events are generated
+    prereq_command: |
+      Import-Module ActiveDirectory
+      $domainDn = (Get-ADDomain).DistinguishedName
+      $cfgDn = (Get-ADRootDSE).configurationNamingContext
+      $dn = "CN=Users,$domainDn"
+      $acl = Get-Acl -Path "AD:\$dn" -Audit
+      $found = $acl.GetAuditRules($true, $false, [System.Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq "S-1-1-0" -and (([int]$_.ActiveDirectoryRights -band 32) -eq 32) -and ($_.AuditFlags -match "Success") }
+      if ($found) { exit 0 } else { exit 1 }
+    get_prereq_command: |
+      Import-Module ActiveDirectory
+      $domainDn = (Get-ADDomain).DistinguishedName
+      $cfgDn = (Get-ADRootDSE).configurationNamingContext
+      $dn = "CN=Users,$domainDn"
+      $acl = Get-Acl -Path "AD:\$dn" -Audit
+      $rule = New-Object System.DirectoryServices.ActiveDirectoryAuditRule([System.Security.Principal.SecurityIdentifier]"S-1-1-0", "WriteProperty", "Success", "All")
+      $acl.AddAuditRule($rule)
+      Set-Acl -Path "AD:\$dn" -AclObject $acl
+  executor:
+    command: |
+      Import-Module ActiveDirectory
+      $domainDn = (Get-ADDomain).DistinguishedName
+      $name = "#{user_name}"
+      $pw = ConvertTo-SecureString ([guid]::NewGuid().ToString() + "aA1!") -AsPlainText -Force
+      New-ADUser -Name $name -SamAccountName $name -AccountPassword $pw -Enabled $false -Path "CN=Users,$domainDn"
+      Set-ADUser -Identity $name -Add @{altSecurityIdentities = "#{mapping}"}
+    cleanup_command: |
+      Import-Module ActiveDirectory
+      Remove-ADUser -Identity "#{user_name}" -Confirm:$false -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
+- name: Weak Explicit Certificate Mappings Added (X509SubjectOnly, X509RFC822, X509IssuerSubject)
+  auto_generated_guid: b0a5a5ea-1b95-4459-bbad-4b86f2b7f5ad
+  description: |
+    Adds the three weak explicit certificate mapping formats (`X509:<S>subject`, `X509:<RFC822>mail` and `X509:<I>issuer<S>subject`) to the `altSecurityIdentities` attribute of a throwaway user,
+    one value per change. These mappings can be forged by anyone who controls the subject or e-mail of a certificate and enable ESC14 style impersonation. The test creates a disabled user in `CN=Users`,
+    adds the three values with separate writes (three directory change events) and removes the user in the cleanup. No certificate is involved.
+    Requires a Domain Admin on a domain controller, "Audit Directory Service Changes" and a SACL auditing Write Property on the user container (both are set by the prerequisites).
+    Sigma rules exercised: Suspicious Weak Explicit Certificate Mapping Added In Active Directory (win_security_ad_altsecurityidentities_weak_mapping_added) and Potential Active Directory Explicit Certificate Mapping Abuse (win_security_ad_altsecurityidentities_modified).
+  supported_platforms:
+  - windows
+  input_arguments:
+    user_name:
+      description: "Name of the throwaway user"
+      type: string
+      default: "atomic-altsecid-weak"
+  dependency_executor_name: powershell
+  dependencies:
+  - description: |
+      PowerShell module ActiveDirectory and an Active Directory domain reachable from this host (run on a domain controller as a Domain Admin)
+    prereq_command: |
+      Try {
+        Import-Module ActiveDirectory -ErrorAction Stop | Out-Null
+        Get-ADDomain -ErrorAction Stop | Out-Null
+        exit 0
+      } Catch {
+        exit 1
+      }
+    get_prereq_command: |
+      if ((Get-CimInstance -ClassName Win32_OperatingSystem).ProductType -eq 1) {
+        Add-WindowsCapability -Name (Get-WindowsCapability -Name RSAT.ActiveDirectory.DS* -Online).Name -Online
+      } else {
+        Install-WindowsFeature RSAT-AD-PowerShell
+      }
+      Write-Host "An Active Directory domain and Domain Admin rights are also required, this cannot be installed automatically."
+  - description: |
+      The advanced audit policy subcategory "Directory Service Changes" must audit successful events
+    prereq_command: |
+      if ((auditpol /get /subcategory:"Directory Service Changes") -match "Success") { exit 0 } else { exit 1 }
+    get_prereq_command: |
+      auditpol /set /subcategory:"Directory Service Changes" /success:enable
+  - description: |
+      An auditing SACL (Everyone, Success, WriteProperty, this object and all descendants) must exist on the CN=Users container of the domain (the test user is created there and inherits the rule), so that the Directory Service Changes or Access events are generated
+    prereq_command: |
+      Import-Module ActiveDirectory
+      $domainDn = (Get-ADDomain).DistinguishedName
+      $cfgDn = (Get-ADRootDSE).configurationNamingContext
+      $dn = "CN=Users,$domainDn"
+      $acl = Get-Acl -Path "AD:\$dn" -Audit
+      $found = $acl.GetAuditRules($true, $false, [System.Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq "S-1-1-0" -and (([int]$_.ActiveDirectoryRights -band 32) -eq 32) -and ($_.AuditFlags -match "Success") }
+      if ($found) { exit 0 } else { exit 1 }
+    get_prereq_command: |
+      Import-Module ActiveDirectory
+      $domainDn = (Get-ADDomain).DistinguishedName
+      $cfgDn = (Get-ADRootDSE).configurationNamingContext
+      $dn = "CN=Users,$domainDn"
+      $acl = Get-Acl -Path "AD:\$dn" -Audit
+      $rule = New-Object System.DirectoryServices.ActiveDirectoryAuditRule([System.Security.Principal.SecurityIdentifier]"S-1-1-0", "WriteProperty", "Success", "All")
+      $acl.AddAuditRule($rule)
+      Set-Acl -Path "AD:\$dn" -AclObject $acl
+  executor:
+    command: |
+      Import-Module ActiveDirectory
+      $domainDn = (Get-ADDomain).DistinguishedName
+      $name = "#{user_name}"
+      $pw = ConvertTo-SecureString ([guid]::NewGuid().ToString() + "aA1!") -AsPlainText -Force
+      New-ADUser -Name $name -SamAccountName $name -AccountPassword $pw -Enabled $false -Path "CN=Users,$domainDn"
+      Set-ADUser -Identity $name -Add @{altSecurityIdentities = 'X509:<S>CN=atomic-victim'}
+      Set-ADUser -Identity $name -Add @{altSecurityIdentities = 'X509:<RFC822>atomic-victim@invalid.example'}
+      Set-ADUser -Identity $name -Add @{altSecurityIdentities = 'X509:<I>DC=invalid,CN=Atomic Test CA<S>CN=atomic-victim'}
+    cleanup_command: |
+      Import-Module ActiveDirectory
+      Remove-ADUser -Identity "#{user_name}" -Confirm:$false -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
+- name: Schannel CertificateMappingMethods Set to a Weak Value With the UPN Mapping Bit
+  auto_generated_guid: 4c287811-e2c9-4680-8709-b05c0a032466
+  description: |
+    Writes `HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\Schannel\CertificateMappingMethods` with a value that has the UPN mapping bit (0x4) set,
+    which re-enables the weak certificate to account mapping that ESC10 abuses on domain controllers. The original value is saved and restored (or the value deleted) by the cleanup,
+    so the setting is active for a few seconds only. The test is harmless on hosts that are not domain controllers.
+    Sigma rule exercised: Suspicious Weak Certificate Mapping Enabled On Domain Controller (registry_set_dc_weak_certificate_mapping).
+  supported_platforms:
+  - windows
+  input_arguments:
+    mapping_methods:
+      description: "DWORD value written, must have bit 0x4 set to be weak"
+      type: integer
+      default: 4
+  executor:
+    command: |
+      $key = "HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\Schannel"
+      if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
+      $orig = (Get-ItemProperty -Path $key -Name CertificateMappingMethods -ErrorAction SilentlyContinue).CertificateMappingMethods
+      $state = @{ HadValue = ($null -ne $orig); Value = $orig }
+      $state | ConvertTo-Json | Set-Content -Path "$env:TEMP\T1556_certmapping_original.json"
+      New-ItemProperty -Path $key -Name CertificateMappingMethods -Value #{mapping_methods} -PropertyType DWord -Force | Out-Null
+    cleanup_command: |
+      $key = "HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\Schannel"
+      $f = "$env:TEMP\T1556_certmapping_original.json"
+      if (Test-Path $f) {
+        $s = Get-Content $f -Raw | ConvertFrom-Json
+        if ($s.HadValue) { Set-ItemProperty -Path $key -Name CertificateMappingMethods -Value $s.Value } else { Remove-ItemProperty -Path $key -Name CertificateMappingMethods -ErrorAction Ignore }
+        Remove-Item $f -Force
+      }
+    name: powershell
+    elevation_required: true
