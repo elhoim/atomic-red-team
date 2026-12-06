@@ -90,3 +90,90 @@ atomic_tests:
     command: |
       # Deploy 7-Zip using Chocolatey
       choco install -y 7zip
+- name: WSUS Client Pointed to an Unencrypted HTTP Update Server
+  auto_generated_guid: 41349bfe-8773-4edb-98e3-178173b571f7
+  description: |
+    Writes the `WUServer`, `WUStatusServer` and `UpdateServiceUrlAlternate` policy values under
+    `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate` with an `http://` URL, which makes a Windows Update client that has
+    `UseWUServer` enabled fetch updates from a plain HTTP WSUS server. WSUS man-in-the-middle tools (WSUks, PyWSUS, SharpWSUS)
+    rely on this to push a Microsoft-signed binary such as PsExec as a fake update. The URL used here does not resolve
+    (`.invalid` top-level domain) and `UseWUServer` is not set, so no update traffic is redirected. Cleanup deletes the three values.
+    Do not run this test on hosts that receive WSUS settings from Group Policy, it would overwrite and then delete them.
+    Sigma rule: WSUS Client Configured With Unencrypted HTTP Update Server (3c4ba775-6799-4560-b41c-5191e33affab).
+    References: https://github.com/NeffIsBack/wsuks and https://learn.microsoft.com/en-us/windows/deployment/update/waas-wu-settings#configuring-automatic-updates-by-editing-the-registry
+  supported_platforms:
+  - windows
+  input_arguments:
+    wsus_url:
+      description: HTTP URL written as the WSUS server, it does not resolve.
+      type: url
+      default: http://wsus.atomic.invalid:8530
+  executor:
+    command: |
+      reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate" /v WUServer /t REG_SZ /d "#{wsus_url}" /f
+      reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate" /v WUStatusServer /t REG_SZ /d "#{wsus_url}" /f
+      reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate" /v UpdateServiceUrlAlternate /t REG_SZ /d "#{wsus_url}" /f
+    cleanup_command: |
+      reg delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate" /v WUServer /f >nul 2>&1
+      reg delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate" /v WUStatusServer /f >nul 2>&1
+      reg delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate" /v UpdateServiceUrlAlternate /f >nul 2>&1
+    name: command_prompt
+    elevation_required: true
+- name: PsExec Executed With the Windows Update Client as Parent
+  auto_generated_guid: ce1323b0-4241-4412-8444-67eeb477fef5
+  description: |
+    Emulates the process tree of a WSUS man-in-the-middle attack, where the Windows Update client (`wuauclt.exe`) is made to
+    run a Microsoft-signed binary (PsExec) delivered as a fake update. The test copies `powershell.exe` as `wuauclt.exe` and the
+    harmless `whoami.exe` as `PsExec64.exe` into a temp folder, then runs the renamed `PsExec64.exe` from the renamed
+    `wuauclt.exe`. No PsExec download is needed. Cleanup deletes the folder.
+    Sigma rule: Suspicious PsExec Executed By Windows Update Client (f575aebb-b99d-46ad-9215-8c01175bf3d2).
+    References: https://github.com/NeffIsBack/wsuks and https://www.elastic.co/guide/en/security/8.19/potential-wsus-abuse-for-lateral-movement.html
+  supported_platforms:
+  - windows
+  input_arguments:
+    work_dir:
+      description: Folder that receives the renamed binaries.
+      type: path
+      default: $env:TEMP\atomic_wuauclt_psexec
+  executor:
+    command: |
+      New-Item -ItemType Directory -Path "#{work_dir}" -Force | Out-Null
+      Copy-Item -Path "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Destination "#{work_dir}\wuauclt.exe" -Force
+      Copy-Item -Path "$env:SystemRoot\System32\whoami.exe" -Destination "#{work_dir}\PsExec64.exe" -Force
+      & "#{work_dir}\wuauclt.exe" -NoProfile -NonInteractive -Command "& '#{work_dir}\PsExec64.exe' /?"
+    cleanup_command: |
+      Remove-Item -Path "#{work_dir}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+- name: Binary From the Windows Update Install Folder Executed With the Windows Update Client as Parent
+  auto_generated_guid: e53f8cf3-0490-4d53-b6d4-7006b8f88bba
+  description: |
+    Emulates the final step of a WSUS man-in-the-middle attack, where the Windows Update client (`wuauclt.exe`) runs the
+    downloaded fake update from `C:\Windows\SoftwareDistribution\Download\Install\`. The test copies the harmless `whoami.exe`
+    into that folder and runs it from a copy of `powershell.exe` named `wuauclt.exe` (the genuine client is a stub on current
+    Windows builds). Cleanup deletes the copies and removes the Install folder when it is empty.
+    Sigma rule: Uncommon Binary Executed By Windows Update Client From Update Install Folder (53212e36-395a-4cb9-b270-75cc6b2292df).
+    References: https://github.com/NeffIsBack/wsuks and https://www.elastic.co/guide/en/security/8.19/potential-wsus-abuse-for-lateral-movement.html
+  supported_platforms:
+  - windows
+  input_arguments:
+    install_dir:
+      description: Update install folder that receives the fake update binary.
+      type: path
+      default: C:\Windows\SoftwareDistribution\Download\Install
+    work_dir:
+      description: Folder that receives the renamed wuauclt.exe.
+      type: path
+      default: $env:TEMP\atomic_wuauclt_install
+  executor:
+    command: |
+      New-Item -ItemType Directory -Path "#{install_dir}" -Force | Out-Null
+      New-Item -ItemType Directory -Path "#{work_dir}" -Force | Out-Null
+      Copy-Item -Path "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Destination "#{work_dir}\wuauclt.exe" -Force
+      Copy-Item -Path "$env:SystemRoot\System32\whoami.exe" -Destination "#{install_dir}\atomic_update.exe" -Force
+      & "#{work_dir}\wuauclt.exe" -NoProfile -NonInteractive -Command "& '#{install_dir}\atomic_update.exe'"
+    cleanup_command: |
+      Remove-Item -Path "#{install_dir}\atomic_update.exe" -Force -ErrorAction Ignore
+      try { [System.IO.Directory]::Delete("#{install_dir}") } catch {}
+      Remove-Item -Path "#{work_dir}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
