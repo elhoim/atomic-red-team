@@ -152,3 +152,25 @@ atomic_tests:
       & $target os get Caption,Version
     cleanup_command: |
       Remove-Item -Recurse -Force "#{temp_dir}" -ErrorAction SilentlyContinue
+- name: Child Process of a Binary Named GoogleUpdate.exe Outside the Google Directories
+  auto_generated_guid: 9e5ee920-5f66-5ad9-a24a-158d8c833cf3
+  description: |
+    Malware that masquerades as the Google updater (for example the Goofy Guineapig backdoor, which runs from a `GoogleUpdate.exe` in an unusual folder) spawns its payload processes from that name.
+    The test copies the harmless `cmd.exe` to a file named `GoogleUpdate.exe` in a temporary directory and runs it with `/c whoami.exe`, so that a process named `GoogleUpdate.exe` has a child process outside the Google program directories. Google software does not need to be installed. Cleanup removes the directory.
+    Exercises the Sigma rule "Potentially Suspicious GoogleUpdate Child Process".
+    References: https://www.ncsc.gov.uk/files/NCSC-MAR-Goofy-Guineapig.pdf
+  supported_platforms:
+  - windows
+  input_arguments:
+    work_dir:
+      description: Directory holding the renamed copy of cmd.exe, it must not be under a Google directory.
+      type: path
+      default: $env:TEMP\AtomicGoogleUpdate
+  executor:
+    command: |
+      New-Item -Path "#{work_dir}" -ItemType Directory -Force | Out-Null
+      Copy-Item -Path "$env:windir\System32\cmd.exe" -Destination "#{work_dir}\GoogleUpdate.exe" -Force
+      Start-Process -FilePath "#{work_dir}\GoogleUpdate.exe" -ArgumentList "/c $env:windir\System32\whoami.exe" -WindowStyle Hidden -Wait
+    cleanup_command: |
+      Remove-Item -Path "#{work_dir}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
