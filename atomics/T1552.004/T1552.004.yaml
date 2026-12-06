@@ -469,3 +469,80 @@ atomic_tests:
     cleanup_command: |
       rm -f /tmp/creds.txt
     name: sh
+- name: Read of Credential Roaming Attributes on a User Account (msPKIAccountCredentials, msPKIDPAPIMasterKeys)
+  auto_generated_guid: 93621505-0058-4ae8-9b76-5a338a5b8c52
+  description: |
+    Reads the credential roaming attributes `msPKIAccountCredentials`, `msPKIDPAPIMasterKeys` and `msPKIRoamingTimeStamp` of a user account over LDAP with `Get-ADUser -Properties`,
+    the way an attacker harvests roaming DPAPI master keys and credentials from Active Directory. The test creates a disabled throwaway user in `CN=Users`, fills the attributes with dummy values
+    (the DN-Binary values point back to the user object), reads them and removes the user in the cleanup.
+    Requires a Domain Admin on a domain controller, "Audit Directory Service Access" and a SACL auditing Read Property on the user container (both are set by the prerequisites).
+    Sigma rule exercised: Potential Credential Roaming Data Access Via Sensitive LDAP Attribute Read (win_security_sensitive_ldap_credential_attribute_read).
+  supported_platforms:
+  - windows
+  input_arguments:
+    user_name:
+      description: "Name of the throwaway user created for the test"
+      type: string
+      default: "atomic-credread"
+  dependency_executor_name: powershell
+  dependencies:
+  - description: |
+      PowerShell module ActiveDirectory and an Active Directory domain reachable from this host (run on a domain controller as a Domain Admin)
+    prereq_command: |
+      Try {
+        Import-Module ActiveDirectory -ErrorAction Stop | Out-Null
+        Get-ADDomain -ErrorAction Stop | Out-Null
+        exit 0
+      } Catch {
+        exit 1
+      }
+    get_prereq_command: |
+      if ((Get-CimInstance -ClassName Win32_OperatingSystem).ProductType -eq 1) {
+        Add-WindowsCapability -Name (Get-WindowsCapability -Name RSAT.ActiveDirectory.DS* -Online).Name -Online
+      } else {
+        Install-WindowsFeature RSAT-AD-PowerShell
+      }
+      Write-Host "An Active Directory domain and Domain Admin rights are also required, this cannot be installed automatically."
+  - description: |
+      The advanced audit policy subcategory "Directory Service Access" must audit successful events
+    prereq_command: |
+      if ((auditpol /get /subcategory:"Directory Service Access") -match "Success") { exit 0 } else { exit 1 }
+    get_prereq_command: |
+      auditpol /set /subcategory:"Directory Service Access" /success:enable
+  - description: |
+      An auditing SACL (Everyone, Success, ReadProperty, this object and all descendants) must exist on the CN=Users container of the domain (the test user is created there and inherits the rule), so that the Directory Service Changes or Access events are generated
+    prereq_command: |
+      Import-Module ActiveDirectory
+      $domainDn = (Get-ADDomain).DistinguishedName
+      $cfgDn = (Get-ADRootDSE).configurationNamingContext
+      $dn = "CN=Users,$domainDn"
+      $acl = Get-Acl -Path "AD:\$dn" -Audit
+      $found = $acl.GetAuditRules($true, $false, [System.Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq "S-1-1-0" -and (([int]$_.ActiveDirectoryRights -band 16) -eq 16) -and ($_.AuditFlags -match "Success") }
+      if ($found) { exit 0 } else { exit 1 }
+    get_prereq_command: |
+      Import-Module ActiveDirectory
+      $domainDn = (Get-ADDomain).DistinguishedName
+      $cfgDn = (Get-ADRootDSE).configurationNamingContext
+      $dn = "CN=Users,$domainDn"
+      $acl = Get-Acl -Path "AD:\$dn" -Audit
+      $rule = New-Object System.DirectoryServices.ActiveDirectoryAuditRule([System.Security.Principal.SecurityIdentifier]"S-1-1-0", "ReadProperty", "Success", "All")
+      $acl.AddAuditRule($rule)
+      Set-Acl -Path "AD:\$dn" -AclObject $acl
+  executor:
+    command: |
+      Import-Module ActiveDirectory
+      $domainDn = (Get-ADDomain).DistinguishedName
+      $name = "#{user_name}"
+      $pw = ConvertTo-SecureString ([guid]::NewGuid().ToString() + "aA1!") -AsPlainText -Force
+      New-ADUser -Name $name -SamAccountName $name -AccountPassword $pw -Enabled $false -Path "CN=Users,$domainDn"
+      $userDn = (Get-ADUser -Identity $name).DistinguishedName
+      foreach ($attr in @{ msPKIAccountCredentials = "B:8:01020304:$userDn"; msPKIDPAPIMasterKeys = "B:8:05060708:$userDn" }.GetEnumerator()) {
+        try { Set-ADUser -Identity $name -Add @{ $attr.Key = $attr.Value } } catch { Write-Host "Could not set $($attr.Key): $($_.Exception.Message)" }
+      }
+      try { Set-ADUser -Identity $name -Replace @{ msPKIRoamingTimeStamp = [byte[]](1, 2, 3, 4, 5, 6, 7, 8) } } catch { Write-Host "Could not set msPKIRoamingTimeStamp: $($_.Exception.Message)" }
+      Get-ADUser -Identity $name -Properties msPKIRoamingTimeStamp, msPKIDPAPIMasterKeys, msPKIAccountCredentials | Select-Object SamAccountName, msPKIRoamingTimeStamp, msPKIDPAPIMasterKeys, msPKIAccountCredentials
+    cleanup_command: |
+      Import-Module ActiveDirectory
+      Remove-ADUser -Identity "#{user_name}" -Confirm:$false -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
