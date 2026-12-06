@@ -36,3 +36,43 @@ atomic_tests:
     command: |
       Start-Process -FilePath "#{autoit_path}" -ArgumentList "#{script_path}"
     name: powershell
+- name: macOS Script Editor Runs A Shell Command
+  auto_generated_guid: afe14e19-ef3f-4175-bca1-047c4869a934
+  description: |
+    Compiles an AppleScript that calls `do shell script` (a curl request to a closed loopback port), opens it in Script Editor and runs it from there, so the shell
+    process is a child of the Script Editor process, the pattern of malicious AppleScript lures that ask the user to open and run a script in Script Editor.
+    Exercises the Sigma rule "Suspicious Execution via macOS Script Editor" (proc_creation_macos_susp_execution_macos_script_editor.yml).
+    Needs a logged-in graphical session, and the terminal that runs the test may need Automation permission for Script Editor (System Settings > Privacy & Security).
+  supported_platforms:
+  - macos
+  input_arguments:
+    script_dir:
+      description: Private directory (created by the test with mode 0700, removed by cleanup) that receives the compiled script
+      type: path
+      default: /tmp/atomic-red-team-script-editor
+    shell_command:
+      description: Shell command run by the script (must not contain double quotes)
+      type: string
+      default: curl -s -m 3 -o /dev/null http://127.0.0.1:9/; true
+  dependency_executor_name: sh
+  dependencies:
+  - description: |
+      Script Editor must be installed
+    prereq_command: |
+      test -d "/System/Applications/Utilities/Script Editor.app"
+    get_prereq_command: |
+      echo "Script Editor ships with macOS"
+  executor:
+    name: sh
+    elevation_required: false
+    command: |
+      mkdir -m 700 "#{script_dir}" || exit 1
+      osacompile -o "#{script_dir}/art.scpt" -e 'do shell script "#{shell_command}"'
+      open -a "Script Editor" "#{script_dir}/art.scpt"
+      sleep 5
+      osascript -e 'tell application "Script Editor" to run front document'
+      sleep 5
+    cleanup_command: |
+      osascript -e 'tell application "Script Editor" to close every document saving no' 2>/dev/null || true
+      osascript -e 'tell application "Script Editor" to quit' 2>/dev/null || true
+      if [ -d "#{script_dir}" ] && [ ! -L "#{script_dir}" ] && [ -O "#{script_dir}" ]; then rm -rf "#{script_dir}"; fi
