@@ -304,7 +304,9 @@ atomic_tests:
     Validates a credential with an LDAP bind in PowerShell: `New-Object System.DirectoryServices.DirectoryEntry("LDAP://<server>", <user>, <password>, [AuthenticationTypes]::Secure)` followed by `RefreshCache()`,
     the pattern used by password spraying and credential validation scripts. A single bind is attempted with a non-existing account and a throwaway password, so no account can be locked out
     and the failure is caught. Works on any Windows host that can reach the LDAP server (default: the local host, which needs to be a domain controller to answer).
+    The bind itself needs no privileges; only the prerequisite that enables script block logging writes to HKLM and needs an elevated session.
     Sigma rule exercised: Potential Credential Validation Via DirectoryEntry LDAP Bind With Explicit Credentials (posh_ps_directoryentry_ldap_bind_with_explicit_credentials).
+    References: https://github.com/TheMagicClaw/LOLAPI/blob/da78421569588bd30f1254bd1c0dc493fb3985c4/yaml/f4de2c0c-5ff2-4f85-ba3f-908676328776.yaml and https://learn.microsoft.com/en-us/dotnet/api/system.directoryservices.directoryentry
   supported_platforms:
   - windows
   input_arguments:
@@ -334,4 +336,4 @@ atomic_tests:
       $d = New-Object System.DirectoryServices.DirectoryEntry("LDAP://#{ldap_server}", "#{username}", "#{password}", [System.DirectoryServices.AuthenticationTypes]::Secure)
       try { $d.RefreshCache(); Write-Host "Bind succeeded" } catch { Write-Host "Bind failed as expected: $($_.Exception.Message)" }
     name: powershell
-    elevation_required: true
+    elevation_required: false
