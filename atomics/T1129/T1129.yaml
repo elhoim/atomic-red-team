@@ -60,3 +60,45 @@ atomic_tests:
        echo "" | "#{plink_file}" "#{vm_host}" -ssh  -l "#{vm_user}" -pw "#{vm_pass}" -m "#{vib_remove}"
     name: command_prompt
     elevation_required: false
+- name: Redis Server Saves A Database As A Shared Object File
+  auto_generated_guid: aa107f95-8b70-4179-a8b1-970e7afaadcb
+  description: |
+    Starts a private Redis server (no TCP port, a unix socket in a temporary directory) configured with `dbfilename` set to a name ending in .so and asks it to save.
+    Redis writes a temporary file and renames it to the final name, so redis-server creates `<dir>/art.so`, as in the Redis rogue-master / module-load attacks that
+    stage a shared object through the server. The file is a normal Redis database dump, not a loadable module, and nothing loads it.
+    Exercises the Sigma rule "Suspicious Shared Object File Created By Redis Server" (file_event_lnx_redis_shared_object_creation.yml).
+    Requires a file event source that logs the rename destination (for example auditd or an EDR file sensor).
+    Installing the redis-server package may start a default Redis service on the host, which this test does not use.
+  supported_platforms:
+  - linux
+  input_arguments:
+    work_dir:
+      description: Directory for the socket, the pid file, the log and the saved .so file
+      type: path
+      default: /tmp/atomic-red-team-redis
+    so_name:
+      description: File name Redis saves the database under
+      type: string
+      default: art.so
+  dependency_executor_name: sh
+  dependencies:
+  - description: |
+      redis-server and redis-cli must be installed
+    prereq_command: |
+      command -v redis-server >/dev/null && command -v redis-cli >/dev/null
+    get_prereq_command: |
+      (apt-get install -y redis-server redis-tools || dnf install -y redis || yum install -y redis || zypper --non-interactive install redis || apk add redis) 2>/dev/null
+  executor:
+    name: sh
+    elevation_required: false
+    command: |
+      mkdir -m 700 "#{work_dir}" || exit 1
+      redis-server --port 0 --unixsocket "#{work_dir}/redis.sock" --unixsocketperm 700 --dir "#{work_dir}" --dbfilename "#{so_name}" --pidfile "#{work_dir}/redis.pid" --logfile "#{work_dir}/redis.log" --daemonize yes
+      i=0; while [ ! -S "#{work_dir}/redis.sock" ] && [ $i -lt 20 ]; do sleep 0.5; i=$((i+1)); done
+      redis-cli -s "#{work_dir}/redis.sock" set atomic redteam
+      redis-cli -s "#{work_dir}/redis.sock" save
+      ls -l "#{work_dir}/#{so_name}"
+    cleanup_command: |
+      redis-cli -s "#{work_dir}/redis.sock" shutdown nosave 2>/dev/null || true
+      [ -f "#{work_dir}/redis.pid" ] && kill "$(cat "#{work_dir}/redis.pid")" 2>/dev/null
+      if [ -d "#{work_dir}" ] && [ ! -L "#{work_dir}" ] && [ -O "#{work_dir}" ]; then rm -rf "#{work_dir}"; fi
