@@ -10,6 +10,7 @@ atomic_tests:
     The record is created as the logged-on user (not a machine account, not SYSTEM) and deleted in the cleanup.
     Requires a Domain Admin on a domain controller with the DNS Server role, "Audit Directory Service Changes" and a SACL on the MicrosoftDNS container (set by the prerequisites).
     Sigma rules exercised: Suspicious ADIDNS Wildcard Or WPAD Record Creation (win_security_adidns_wildcard_or_wpad_record_created, event 5137) and AD-Integrated DNS Record Created Or Modified By Non-Machine Account (win_security_ad_dns_record_modified_by_non_machine_account, events 5137 and 5136).
+    References: https://www.netspi.com/blog/technical-blog/network-penetration-testing/exploiting-adidns/ and https://github.com/elastic/detection-rules/blob/f4ef34b1c996da53880053dd497ca546c1b0bbfa/rules/windows/credential_access_adidns_wpad_record.toml
   supported_platforms:
   - windows
   input_arguments:
