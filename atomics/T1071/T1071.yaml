@@ -33,3 +33,29 @@ atomic_tests:
     command: |
       #{client_path} #{server_ip} --port #{server_port}
     name: powershell
+- name: Run A Renamed Binary Named gs-netcat With Listen Arguments
+  auto_generated_guid: 8187598d-b1f0-4177-b8ea-b6d5b3cf60b0
+  description: |
+    Copies a benign binary (/bin/true) to a file named gs-netcat and runs it with the Global Socket netcat listener arguments (`-s <secret> -l -i`).
+    The real gs-netcat would connect to the Global Socket relay network (THC gsocket); this stand-in opens no connection. The qs-netcat (QSocket) variant uses the same flags.
+    Exercises the Sigma rule "Suspicious Global Socket Or QSocket Netcat Execution - Linux" (proc_creation_lnx_gsocket_qsocket_netcat_execution.yml).
+  supported_platforms:
+  - linux
+  input_arguments:
+    stub_dir:
+      description: Directory that receives the renamed copy of /bin/true
+      type: path
+      default: /tmp/atomic-red-team-gsocket
+    secret:
+      description: Shared secret passed to the stand-in
+      type: string
+      default: ARTsecret
+  executor:
+    name: sh
+    elevation_required: false
+    command: |
+      mkdir -p "#{stub_dir}"
+      cp -L /bin/true "#{stub_dir}/gs-netcat"
+      "#{stub_dir}/gs-netcat" -s #{secret} -l -i
+    cleanup_command: |
+      rm -rf "#{stub_dir}"
