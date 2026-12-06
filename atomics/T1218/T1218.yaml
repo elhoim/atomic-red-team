@@ -416,3 +416,56 @@ atomic_tests:
     name: powershell
     elevation_required: false
   
+- name: Dsacls Grant of Generic Permissions on an Active Directory Object
+  auto_generated_guid: 3a6207b9-7b88-44cf-b370-16f522bdf908
+  description: |
+    Grants a generic permission (`GR`, generic read) to a trustee on an Active Directory object with `dsacls.exe /G`, the tool abused to delegate rights such as `GA`, `GW`, `WP`, `WD`, `WO` or `CA`
+    (DCSync, Domain Admins write access, AdminSDHolder). To keep the change harmless the test creates a throwaway organizational unit, grants read access on that OU only and deletes the OU in the cleanup.
+    Requires dsacls.exe (RSAT or a domain controller) and a Domain Admin in a domain.
+    Sigma rule exercised: Potentially Over Permissive Permissions Granted Using Dsacls.EXE (proc_creation_win_dsacls_abuse_permissions).
+  supported_platforms:
+  - windows
+  input_arguments:
+    ou_name:
+      description: "Name of the throwaway organizational unit"
+      type: string
+      default: "AtomicDsaclsOU"
+    trustee:
+      description: "Trustee that receives the permission"
+      type: string
+      default: "Authenticated Users"
+    permission:
+      description: "Permission token granted after the trustee, one of the generic rights"
+      type: string
+      default: "GR"
+  dependency_executor_name: powershell
+  dependencies:
+  - description: |
+      PowerShell module ActiveDirectory and an Active Directory domain reachable from this host (run on a domain controller as a Domain Admin)
+    prereq_command: |
+      Try {
+        Import-Module ActiveDirectory -ErrorAction Stop | Out-Null
+        Get-ADDomain -ErrorAction Stop | Out-Null
+        exit 0
+      } Catch {
+        exit 1
+      }
+    get_prereq_command: |
+      if ((Get-CimInstance -ClassName Win32_OperatingSystem).ProductType -eq 1) {
+        Add-WindowsCapability -Name (Get-WindowsCapability -Name RSAT.ActiveDirectory.DS* -Online).Name -Online
+      } else {
+        Install-WindowsFeature RSAT-AD-PowerShell
+      }
+      Write-Host "An Active Directory domain and Domain Admin rights are also required, this cannot be installed automatically."
+  executor:
+    command: |
+      Import-Module ActiveDirectory
+      $domainDn = (Get-ADDomain).DistinguishedName
+      New-ADOrganizationalUnit -Name "#{ou_name}" -Path $domainDn -ProtectedFromAccidentalDeletion $false
+      dsacls.exe "OU=#{ou_name},$domainDn" /G "#{trustee}:#{permission}"
+    cleanup_command: |
+      Import-Module ActiveDirectory
+      $domainDn = (Get-ADDomain).DistinguishedName
+      Remove-ADOrganizationalUnit -Identity "OU=#{ou_name},$domainDn" -Recursive -Confirm:$false -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
