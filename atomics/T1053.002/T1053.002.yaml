@@ -89,3 +89,19 @@ atomic_tests:
     elevation_required: false
     command: |
       kubectl run #{pod_name} --image=#{image_name} --restart=Never --attach --rm -i -- bash -lc "apt-get update -y >/dev/null 2>&1 && apt-get install -y at >/dev/null 2>&1 && (atd || /usr/sbin/atd) && echo '#{at_command}' | at #{time_spec} && at -l"
+- name: Legacy AT Scheduled Jobs Re-enabled via the EnableAt Registry Value
+  auto_generated_guid: d1e19026-5d5a-4529-addd-35c24db91959
+  description: |
+    The `EnableAt` value of `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\Configuration` re-enables the legacy `at` scheduling interface that
+    is disabled on current Windows builds, which an attacker uses to schedule jobs with `at.exe`.
+    The test sets the value to `1` with `reg.exe` and removes it in the cleanup command. No job is created.
+    Exercises the Sigma rule "Potential Legacy AT Scheduled Jobs Re-Enabled Via Registry" (9f28c683-09ed-407f-8bfb-1e3279fdba60).
+  supported_platforms:
+  - windows
+  executor:
+    command: |
+      reg.exe add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\Configuration" /v EnableAt /t REG_DWORD /d 1 /f
+    cleanup_command: |
+      reg.exe delete "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\Configuration" /v EnableAt /f >nul 2>&1
+    name: command_prompt
+    elevation_required: true
