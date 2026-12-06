@@ -298,3 +298,40 @@ atomic_tests:
         }
     name: powershell
     elevation_required: false
+- name: LDAP Bind With Explicit Credentials Using DirectoryEntry and RefreshCache
+  auto_generated_guid: 422afa20-4b04-4b95-b459-3659d95551ac
+  description: |
+    Validates a credential with an LDAP bind in PowerShell: `New-Object System.DirectoryServices.DirectoryEntry("LDAP://<server>", <user>, <password>, [AuthenticationTypes]::Secure)` followed by `RefreshCache()`,
+    the pattern used by password spraying and credential validation scripts. A single bind is attempted with a non-existing account and a throwaway password, so no account can be locked out
+    and the failure is caught. Works on any Windows host that can reach the LDAP server (default: the local host, which needs to be a domain controller to answer).
+    Sigma rule exercised: Potential Credential Validation Via DirectoryEntry LDAP Bind With Explicit Credentials (posh_ps_directoryentry_ldap_bind_with_explicit_credentials).
+  supported_platforms:
+  - windows
+  input_arguments:
+    ldap_server:
+      description: "LDAP server name or address used in the LDAP:// path"
+      type: string
+      default: "localhost"
+    username:
+      description: "Non-existing account used for the bind"
+      type: string
+      default: "ATOMIC\\art.ldap.bind"
+    password:
+      description: "Throwaway password used for the bind"
+      type: string
+      default: "Atomic-Not-A-Real-Password-1"
+  dependency_executor_name: powershell
+  dependencies:
+  - description: |
+      PowerShell script block logging must be enabled so that the bind script is recorded in the PowerShell/Operational log (event 4104)
+    prereq_command: |
+      if ((Get-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging" -Name EnableScriptBlockLogging -ErrorAction SilentlyContinue).EnableScriptBlockLogging -eq 1) { exit 0 } else { exit 1 }
+    get_prereq_command: |
+      New-Item -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging" -Force | Out-Null
+      New-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging" -Name EnableScriptBlockLogging -Value 1 -PropertyType DWord -Force | Out-Null
+  executor:
+    command: |
+      $d = New-Object System.DirectoryServices.DirectoryEntry("LDAP://#{ldap_server}", "#{username}", "#{password}", [System.DirectoryServices.AuthenticationTypes]::Secure)
+      try { $d.RefreshCache(); Write-Host "Bind succeeded" } catch { Write-Host "Bind failed as expected: $($_.Exception.Message)" }
+    name: powershell
+    elevation_required: true
