@@ -510,3 +510,173 @@ atomic_tests:
       Remove-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "#{run_value_name}" -Force -ErrorAction Ignore
       Remove-Item -Path "HKCU:\Software\#{licence_key_name}" -Recurse -Force -ErrorAction Ignore
     name: powershell
+- name: Windows Installer RunOnceEntries Registry Value Set
+  auto_generated_guid: a6aaf283-07f3-4af0-aab7-8057f66e8064
+  description: |
+    Windows Installer reads the `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\RunOnceEntries` key and runs its entries once, so a value written by
+    another process than `msiexec.exe` gives persistence through a signed system component.
+    The test writes a throwaway value that holds a benign `cmd.exe` command line with PowerShell and removes it in the cleanup command, before Windows Installer reads it.
+    Exercises the Sigma rule "Potential Persistence Via Windows Installer RunOnceEntries Registry Key" (c4a86c16-2649-455c-8de9-2ab8be9dc3fb).
+  supported_platforms:
+  - windows
+  input_arguments:
+    value_name:
+      description: Name of the throwaway value.
+      type: string
+      default: AtomicTestRunOnceEntry
+    value_data:
+      description: Benign command line stored in the value.
+      type: string
+      default: C:\Windows\System32\cmd.exe /c echo AtomicTest
+  executor:
+    command: |
+      $key = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\RunOnceEntries"
+      New-Item -Path $key -Force | Out-Null
+      New-ItemProperty -Path $key -Name "#{value_name}" -Value "#{value_data}" -PropertyType String -Force | Out-Null
+    cleanup_command: |
+      $key = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\RunOnceEntries"
+      Remove-ItemProperty -Path $key -Name "#{value_name}" -Force -ErrorAction Ignore
+      if (-not (Get-Item -Path $key -ErrorAction Ignore).ValueCount) { Remove-Item -Path $key -Force -ErrorAction Ignore }
+    name: powershell
+    elevation_required: true
+- name: SPReview RunOnce and SPReviewEnabler Registry Values Set
+  auto_generated_guid: a808c933-2711-4ba3-a456-e5eae8cbed3f
+  description: |
+    `spreview.exe /WuExecuted` copies the `SPReviewEnabler` value of `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Setup\Pending` into the `SPReview` value of the
+    current user `RunOnce` key, which runs the command at the next logon. Both values can also be written directly.
+    The test writes both values with benign `cmd.exe` command lines using `reg.exe` and removes them in the cleanup command.
+    Exercises the Sigma rule "Potential Persistence Via SPReviewEnabler Registry Value" (b8827a96-40dc-429d-92da-e410cf489239).
+    Reference: https://www.hexacorn.com/blog/2019/10/24/beyond-good-ol-run-key-part-121/
+  supported_platforms:
+  - windows
+  input_arguments:
+    command_line:
+      description: Benign command line stored in the values.
+      type: string
+      default: C:\Windows\System32\cmd.exe /c echo AtomicTest
+  executor:
+    command: |
+      reg.exe add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Setup\Pending" /v SPReviewEnabler /t REG_SZ /d "#{command_line}" /f
+      reg.exe add "HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce" /v SPReview /t REG_SZ /d "#{command_line}" /f
+    cleanup_command: |
+      reg.exe delete "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Setup\Pending" /v SPReviewEnabler /f >nul 2>&1
+      reg.exe delete "HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce" /v SPReview /f >nul 2>&1
+    name: command_prompt
+    elevation_required: true
+- name: RunOnce Application Restart Value Written by a Non-csrss Process
+  auto_generated_guid: 4dd881b9-79ec-48f3-8293-db0af52f5bc5
+  description: |
+    Windows writes `Application Restart #n` values under the `RunOnce` key of the user (from `csrss.exe`) to restart applications after a restart of the system.
+    A value with this name written by another process is a way to hide a RunOnce entry among them.
+    The test writes such a value with `reg.exe`, using a benign `cmd.exe` command line, and removes it in the cleanup command.
+    Exercises the Sigma rule "RunOnce Application Restart Entry Written By Uncommon Process" (7016dcf1-84c7-4847-b261-b08bf90884d2).
+  supported_platforms:
+  - windows
+  input_arguments:
+    value_name:
+      description: Name of the value, it must start with Application Restart #.
+      type: string
+      default: Application Restart #99
+    command_line:
+      description: Benign command line stored in the value.
+      type: string
+      default: C:\Windows\System32\cmd.exe /c echo AtomicTest
+  executor:
+    command: |
+      reg.exe add "HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce" /v "#{value_name}" /t REG_SZ /d "#{command_line}" /f
+    cleanup_command: |
+      reg.exe delete "HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce" /v "#{value_name}" /f >nul 2>&1
+    name: command_prompt
+    elevation_required: false
+- name: Run Key Value With a Null-prefixed (Hidden) Value Name
+  auto_generated_guid: 2f8d92b7-d6f9-4e27-94c8-7e2b712ca4a8
+  description: |
+    Tools such as SharpHide create `Run` values whose name starts with a null character through `NtSetValueKey`, so that Regedit and most registry APIs cannot display
+    or delete the autostart entry while Windows still runs it at logon. The existing tests of this technique use named values and none uses an empty or hidden name.
+    The test compiles a small P/Invoke helper with `Add-Type`, writes the value `\0AtomicTest` under the `HKCU` `Run` key with `NtSetValueKey` and a benign `cmd.exe`
+    command line, and removes the value with `NtDeleteValueKey` in the cleanup command. The hidden value cannot be removed with `reg.exe` or `Remove-ItemProperty`.
+    Exercises the Sigma rule "Suspicious Run Key Value Set With Hidden Or Empty Value Name" (0e5b5d9e-b6e7-4535-98c3-bca4b2c99ce1).
+    References: https://github.com/outflanknl/SharpHide/blob/9a4bca0a6709bd684185efd339ac540a85d36185/README.md and https://web.archive.org/web/20230323185554/https://raw.githubusercontent.com/ewhitehats/InvisiblePersistence/master/InvisibleRegValues_Whitepaper.pdf
+  supported_platforms:
+  - windows
+  input_arguments:
+    value_suffix:
+      description: Text that follows the leading null character in the value name.
+      type: string
+      default: AtomicTest
+    command_line:
+      description: Benign command line stored in the value.
+      type: string
+      default: C:\Windows\System32\cmd.exe /c echo AtomicTest
+  executor:
+    command: |
+      if (-not ("AtomicNt" -as [type])) {
+      Add-Type -TypeDefinition @"
+      using System;
+      using System.Runtime.InteropServices;
+      using System.Text;
+      public class AtomicNt {
+          [StructLayout(LayoutKind.Sequential)]
+          public struct UNICODE_STRING { public ushort Length; public ushort MaximumLength; public IntPtr Buffer; }
+          [DllImport("ntdll.dll")] static extern int NtSetValueKey(IntPtr KeyHandle, ref UNICODE_STRING ValueName, uint TitleIndex, uint Type, byte[] Data, uint DataSize);
+          [DllImport("ntdll.dll")] static extern int NtDeleteValueKey(IntPtr KeyHandle, ref UNICODE_STRING ValueName);
+          public static int SetString(IntPtr key, string name, string data) {
+              IntPtr p = Marshal.StringToHGlobalUni(name);
+              UNICODE_STRING u = new UNICODE_STRING();
+              u.Length = (ushort)(name.Length * 2); u.MaximumLength = u.Length; u.Buffer = p;
+              byte[] d = Encoding.Unicode.GetBytes(data + "\0");
+              int r = NtSetValueKey(key, ref u, 0, 1, d, (uint)d.Length);
+              Marshal.FreeHGlobal(p);
+              return r;
+          }
+          public static int Delete(IntPtr key, string name) {
+              IntPtr p = Marshal.StringToHGlobalUni(name);
+              UNICODE_STRING u = new UNICODE_STRING();
+              u.Length = (ushort)(name.Length * 2); u.MaximumLength = u.Length; u.Buffer = p;
+              int r = NtDeleteValueKey(key, ref u);
+              Marshal.FreeHGlobal(p);
+              return r;
+          }
+      }
+      "@
+      }
+      $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Software\Microsoft\Windows\CurrentVersion\Run", $true)
+      $status = [AtomicNt]::SetString($key.Handle.DangerousGetHandle(), "`0#{value_suffix}", "#{command_line}")
+      Write-Host "NtSetValueKey status: $status"
+      $key.Close()
+    cleanup_command: |
+      if (-not ("AtomicNt" -as [type])) {
+      Add-Type -TypeDefinition @"
+      using System;
+      using System.Runtime.InteropServices;
+      using System.Text;
+      public class AtomicNt {
+          [StructLayout(LayoutKind.Sequential)]
+          public struct UNICODE_STRING { public ushort Length; public ushort MaximumLength; public IntPtr Buffer; }
+          [DllImport("ntdll.dll")] static extern int NtSetValueKey(IntPtr KeyHandle, ref UNICODE_STRING ValueName, uint TitleIndex, uint Type, byte[] Data, uint DataSize);
+          [DllImport("ntdll.dll")] static extern int NtDeleteValueKey(IntPtr KeyHandle, ref UNICODE_STRING ValueName);
+          public static int SetString(IntPtr key, string name, string data) {
+              IntPtr p = Marshal.StringToHGlobalUni(name);
+              UNICODE_STRING u = new UNICODE_STRING();
+              u.Length = (ushort)(name.Length * 2); u.MaximumLength = u.Length; u.Buffer = p;
+              byte[] d = Encoding.Unicode.GetBytes(data + "\0");
+              int r = NtSetValueKey(key, ref u, 0, 1, d, (uint)d.Length);
+              Marshal.FreeHGlobal(p);
+              return r;
+          }
+          public static int Delete(IntPtr key, string name) {
+              IntPtr p = Marshal.StringToHGlobalUni(name);
+              UNICODE_STRING u = new UNICODE_STRING();
+              u.Length = (ushort)(name.Length * 2); u.MaximumLength = u.Length; u.Buffer = p;
+              int r = NtDeleteValueKey(key, ref u);
+              Marshal.FreeHGlobal(p);
+              return r;
+          }
+      }
+      "@
+      }
+      $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Software\Microsoft\Windows\CurrentVersion\Run", $true)
+      $null = [AtomicNt]::Delete($key.Handle.DangerousGetHandle(), "`0#{value_suffix}")
+      $key.Close()
+    name: powershell
+    elevation_required: false
