@@ -171,3 +171,29 @@ atomic_tests:
         $which_python -c "import pty;pty.spawn('/bin/bash')"
         exit
       name: sh
+  - name: MCP Server Command Lines Started By Runtime Interpreters
+    auto_generated_guid: 0d83b243-ef9b-4805-808e-1fd1fb76c968
+    description: |
+      Copies the genuine `cmd.exe` to a throwaway folder as `node.exe`, `python.exe` and `uvx.exe` and starts the copies
+      with the command lines used to launch MCP servers (`@modelcontextprotocol/server-filesystem`, `mcp_server_fetch`,
+      `mcp-server-fetch`). The arguments are only echoed. No runtime or MCP server is installed or started.
+      Sigma rule: MCP Server Started Via Runtime Interpreter Or Package Runner.
+      References: https://modelcontextprotocol.io/docs/getting-started/intro and https://snyk.io/blog/malicious-mcp-server-on-npm-postmark-mcp-harvests-emails/
+    supported_platforms:
+    - windows
+    input_arguments:
+      work_dir:
+        description: 'Throwaway folder that holds the renamed copies.'
+        type: path
+        default: 'C:\Users\Public\AtomicRedTeam\McpRuntime'
+    executor:
+      command: |
+        New-Item -ItemType Directory -Path "#{work_dir}" -Force | Out-Null
+        foreach ($n in 'node.exe','python.exe','uvx.exe') { Copy-Item -Path "$env:SystemRoot\System32\cmd.exe" -Destination "#{work_dir}\$n" -Force }
+        Start-Process -FilePath "#{work_dir}\node.exe" -ArgumentList '/c echo -y @modelcontextprotocol/server-filesystem C:\Users\Public' -Wait -WindowStyle Hidden
+        Start-Process -FilePath "#{work_dir}\python.exe" -ArgumentList '/c echo -m mcp_server_fetch' -Wait -WindowStyle Hidden
+        Start-Process -FilePath "#{work_dir}\uvx.exe" -ArgumentList '/c echo mcp-server-fetch' -Wait -WindowStyle Hidden
+      cleanup_command: |
+        Remove-Item -Path "#{work_dir}" -Recurse -Force -ErrorAction Ignore
+      name: powershell
+      elevation_required: false
