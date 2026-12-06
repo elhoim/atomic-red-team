@@ -26,3 +26,53 @@ atomic_tests:
       del #{script_path} >nul 2>&1
       del "%USERPROFILE%\desktop\T1037.001-log.txt" >nul 2>&1
     name: command_prompt
+- name: Logon Script Path Set With net user /scriptpath
+  auto_generated_guid: 808ad40e-93d7-4c38-a3ea-c23e78f35ace
+  description: |
+    The `/scriptpath` option of `net user` sets the logon script that runs when the account logs on, which gives persistence for that account.
+    The test creates a throwaway local account, sets a logon script path with `net user /scriptpath:` and deletes the account in the cleanup command.
+    The script file does not exist and the account is never used to log on.
+    Exercises the Sigma rule "Potential Persistence Via Net User Logon Script Path" (4f9d7eb8-b97d-48e9-a026-82091e0049c6).
+  supported_platforms:
+  - windows
+  input_arguments:
+    user_name:
+      description: Name of the throwaway local account.
+      type: string
+      default: AtomicLogonUser
+    password:
+      description: Password of the throwaway account.
+      type: string
+      default: AtomicT3st!Logon2026
+    script_path:
+      description: Logon script path, relative to the NETLOGON share.
+      type: string
+      default: atomic_logon.bat
+  executor:
+    command: |
+      net.exe user "#{user_name}" "#{password}" /add
+      net.exe user "#{user_name}" /scriptpath:"#{script_path}"
+    cleanup_command: |
+      net.exe user "#{user_name}" /delete >nul 2>&1
+    name: command_prompt
+    elevation_required: true
+- name: Logon Script Set With the UserInitLogonScript Environment Value
+  auto_generated_guid: fd507815-1a60-4f37-8032-1c0797563c33
+  description: |
+    Windows runs the program named by the `UserInitLogonScript` value of `HKCU\Environment` at logon, before the shell starts. The existing tests of this technique use `UserInitMprLogonScript`.
+    The test writes the value with a benign `cmd.exe` command line using `reg.exe` and removes it in the cleanup command, before the next logon.
+    Exercises the Sigma rule "Potential Persistence Via UserInitLogonScript Environment Variable" (22f184fa-9195-448b-a8c9-8f7c96474bd8).
+  supported_platforms:
+  - windows
+  input_arguments:
+    command_line:
+      description: Benign command line stored in the value.
+      type: string
+      default: C:\Windows\System32\cmd.exe /c echo AtomicTest
+  executor:
+    command: |
+      reg.exe add "HKCU\Environment" /v UserInitLogonScript /t REG_SZ /d "#{command_line}" /f
+    cleanup_command: |
+      reg.exe delete "HKCU\Environment" /v UserInitLogonScript /f >nul 2>&1
+    name: command_prompt
+    elevation_required: false
