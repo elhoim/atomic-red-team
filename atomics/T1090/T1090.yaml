@@ -100,10 +100,11 @@ atomic_tests:
 - name: Linux - Outbound TCP Connection To The Ligolo-ng Default Proxy Port
   auto_generated_guid: ecfd7f7c-cf76-43ae-9947-49954432327c
   description: |
-    Opens a TCP connection from bash to 127.0.0.1 on port 11601, the default port of the Ligolo-ng proxy (the agent connects to it). Nothing listens on the port, so the
-    connection is refused and nothing is transferred. The test only produces the outbound connection event on the port.
+    Opens a TCP connection from bash to 127.0.0.1 on port 11601, the default port of the Ligolo-ng proxy (the agent connects to it). A throwaway Python listener bound to the
+    loopback address accepts the connection and closes it right away, so nothing is transferred and the listener ends by itself (bounded by timeout). The listener is needed
+    because Sysmon for Linux only logs established connections, not refused ones. The test only produces the outbound connection event on the port.
     Exercises the Sigma rule "Potential Ligolo-ng Agent Connection To Default Proxy Port - Linux" (net_connection_lnx_hktl_ligolo_ng_default_port.yml).
-    Requires a network connection event source (for example Sysmon for Linux or an eBPF sensor) that also records refused connection attempts.
+    Requires a network connection event source (for example Sysmon for Linux or an eBPF sensor).
   supported_platforms:
   - linux
   input_arguments:
@@ -111,11 +112,22 @@ atomic_tests:
       description: Destination TCP port (Ligolo-ng proxy default)
       type: integer
       default: 11601
+  dependency_executor_name: sh
+  dependencies:
+  - description: |
+      python3 must be installed
+    prereq_command: |
+      command -v python3 >/dev/null
+    get_prereq_command: |
+      (apt-get install -y python3 || dnf install -y python3 || yum install -y python3 || zypper --non-interactive install python3 || apk add python3) 2>/dev/null
   executor:
     name: bash
     elevation_required: false
     command: |
+      timeout 8 python3 -c 'import socket,sys;s=socket.socket();s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind(("127.0.0.1",int(sys.argv[1])));s.listen(1);c,_=s.accept();c.close()' #{destination_port} &
+      sleep 2
       timeout 5 bash -c 'exec 3<>/dev/tcp/127.0.0.1/#{destination_port}' || true
+      wait
     cleanup_command: |
-      # Nothing is created: the connection is refused and the shell exits
+      # Nothing is created: the listener and the shell end by themselves
       true
