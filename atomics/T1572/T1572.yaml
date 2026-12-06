@@ -488,3 +488,35 @@ atomic_tests:
     cleanup_command: |
       Stop-Process -Name agent -Force -ErrorAction Ignore
     name: powershell
+- name: Dev Tunnels and Single-Purpose Tunnel CLI Command Lines (devtunnel, sendme, interactsh-client, iroh-relay, beeceptor-cli)
+  auto_generated_guid: b5f84b63-e951-4362-81ed-096c699ccf9f
+  description: |
+    Emulates the execution of tunnelling command line tools that attackers use for C2 and data transfer through legitimate
+    infrastructure: Microsoft Dev Tunnels (`devtunnel.exe host`), `sendme.exe`, `interactsh-client.exe`, `iroh-relay.exe` and the
+    Beeceptor CLI (`beeceptor-cli -p`). The tools are not installed by the test, which has no internet need. It copies the
+    harmless `whoami.exe` under the executable names into a temp folder and runs each copy (they only print an error), and
+    runs `cmd.exe` with the Beeceptor argument string. Only process image names and command lines are produced, no tunnel is
+    created. Cleanup deletes the folder.
+    Sigma rule: Dev Tunnels Or Single-Purpose Tunnel CLI Execution (bbf6f54c-5e66-4cf9-a740-489bf40c4707).
+    References: https://github.com/LOTTunnels/LOTTunnels.github.io/blob/d6fc42602ff543595b49b6f735f1e353be66bc35/_lottunnels/Binaries/devtunnels.md and https://newtonpaul.com/blog/tunneling-c2-through-microsoft-dev-tunnels/
+  supported_platforms:
+  - windows
+  input_arguments:
+    work_dir:
+      description: Folder that receives the renamed copies of whoami.exe.
+      type: path
+      default: $env:TEMP\atomic_tunnel_clis
+  executor:
+    command: |
+      New-Item -ItemType Directory -Path "#{work_dir}" -Force | Out-Null
+      foreach ($name in "devtunnel.exe","sendme.exe","interactsh-client.exe","iroh-relay.exe") {
+        Copy-Item -Path "$env:SystemRoot\System32\whoami.exe" -Destination "#{work_dir}\$name" -Force
+      }
+      & "#{work_dir}\devtunnel.exe" host -p 8080
+      & "#{work_dir}\sendme.exe"
+      & "#{work_dir}\interactsh-client.exe"
+      & "#{work_dir}\iroh-relay.exe"
+      cmd.exe /c echo beeceptor-cli -p 8080
+    cleanup_command: |
+      Remove-Item -Path "#{work_dir}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
