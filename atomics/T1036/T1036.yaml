@@ -78,3 +78,77 @@ atomic_tests:
               Remove-Item -Path "C:\Users\Public\Libraries\staging" -Force
           }
       }
+- name: Run Key Value Set to a Bare Environment Variable
+  auto_generated_guid: 14aeb70d-7873-4e2b-8fa7-dbed382e68fd
+  description: |
+    Creates a value in the current user's `Run` key whose data is only an environment variable reference
+    (`%AtomicRunKeyPayload%`) instead of a full path or command. This hides the program from tools that read the
+    Run key data literally (the Autoruns evasion where the real command is stored in a user environment variable).
+    The variable is not defined, so nothing runs at logon; the test removes the value when it is done.
+    Exercises the Sigma rule "Potential Autoruns Evasion Via Environment Variable As Run Key Program" (elhoim/sigma#406).
+  supported_platforms:
+  - windows
+  input_arguments:
+    value_name:
+      description: Name of the Run key value.
+      type: string
+      default: AtomicRunKeyBareVariable
+    value_data:
+      description: Data of the value, a bare environment variable reference.
+      type: string
+      default: '%AtomicRunKeyPayload%'
+  executor:
+    command: |
+      New-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "#{value_name}" -Value '#{value_data}' -PropertyType ExpandString -Force | Out-Null
+    cleanup_command: |
+      Remove-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "#{value_name}" -Force -ErrorAction Ignore
+    name: powershell
+- name: MUI Resource File Created in System32
+  auto_generated_guid: d2ad46a3-d7c5-4f3b-bdfe-ee2f998c77cb
+  description: |
+    Creates a placeholder file with the `.mui` extension directly in `C:\Windows\System32`. Language resource (MUI) files
+    are written there only by the servicing stack and installers, so a MUI file created by another process can be a sign of
+    MUI side-loading preparation. The file only contains text and is removed by the cleanup.
+    Exercises the Sigma rule "Potential System MUI Resource File Tampering" (elhoim/sigma#366).
+  supported_platforms:
+  - windows
+  input_arguments:
+    mui_path:
+      description: Path of the placeholder MUI file.
+      type: path
+      default: C:\Windows\System32\AtomicRedTeam.dll.mui
+  executor:
+    command: |
+      Set-Content -Path "#{mui_path}" -Value "Atomic Red Team placeholder, not a resource file"
+    cleanup_command: |
+      Remove-Item "#{mui_path}" -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
+- name: Event Log Source Registered by PowerShell
+  auto_generated_guid: 0d705841-f377-40d0-b489-e2ff7b107a10
+  description: |
+    Registers a new event log source by writing the `EventMessageFile` value under
+    `HKLM\SYSTEM\CurrentControlSet\Services\EventLog\Application\<source>` from `powershell.exe`. Malware registers its own
+    event source to log under a trusted looking name or to point the message file at a DLL it controls.
+    The value points to the genuine .NET `EventLogMessages.dll`. The cleanup deletes the source key.
+    Exercises the Sigma rule "Event Log Source Registered By Scripting Host" (elhoim/sigma#314).
+  supported_platforms:
+  - windows
+  input_arguments:
+    source_name:
+      description: Name of the event log source.
+      type: string
+      default: AtomicRedTeamSource
+    message_file:
+      description: Message file registered for the source.
+      type: path
+      default: C:\Windows\Microsoft.NET\Framework64\v4.0.30319\EventLogMessages.dll
+  executor:
+    command: |
+      $key = "HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application\#{source_name}"
+      New-Item -Path $key -Force | Out-Null
+      New-ItemProperty -Path $key -Name EventMessageFile -Value "#{message_file}" -PropertyType String -Force | Out-Null
+    cleanup_command: |
+      Remove-Item -Path "HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application\#{source_name}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
