@@ -1302,3 +1302,173 @@ atomic_tests:
     elevation_required: false
     command: |
       kubectl run #{pod_name} --image=#{image_name} --restart=Never --rm -it -- curl -ksL #{remote_url}
+- name: Flash Player mms.cfg Creation In System32 And SysWOW64
+  auto_generated_guid: dc91826b-d0e1-4d0c-8584-d278997cf6a6
+  description: |
+    Creates `mms.cfg` in `C:\Windows\System32` and in `C:\Windows\SysWOW64\Macromed\Flash`. Flash Player read this file to
+    pull background updates from an internal server, which made it usable to stage files on a host. The file only holds the
+    harmless `SilentAutoUpdateEnable=0` setting and Flash Player is not needed. Cleanup removes the files and the folders
+    the test created.
+    Sigma rule: Flash Player Mms.CFG Configuration File Creation.
+    Reference: https://www.hexacorn.com/blog/2020/05/13/flash-player-background-updates-from-an-internal-server-via-mms-cfg/
+  supported_platforms:
+  - windows
+  input_arguments:
+    system32_cfg:
+      description: 'mms.cfg in System32.'
+      type: path
+      default: 'C:\Windows\System32\mms.cfg'
+    flash_cfg:
+      description: 'mms.cfg in the SysWOW64 Flash folder.'
+      type: path
+      default: 'C:\Windows\SysWOW64\Macromed\Flash\mms.cfg'
+  executor:
+    command: |
+      foreach ($f in '#{system32_cfg}','#{flash_cfg}') {
+        New-Item -ItemType Directory -Path (Split-Path $f) -Force | Out-Null
+        Set-Content -Path $f -Value 'SilentAutoUpdateEnable=0'
+      }
+    cleanup_command: |
+      foreach ($f in '#{system32_cfg}','#{flash_cfg}') { Remove-Item -Path $f -Force -ErrorAction Ignore }
+      foreach ($d in (Split-Path '#{flash_cfg}'), (Split-Path (Split-Path '#{flash_cfg}'))) {
+        if ((Test-Path $d) -and -not (Get-ChildItem -Path $d -Force)) { Remove-Item -Path $d -Force }
+      }
+    name: powershell
+    elevation_required: true
+- name: Tunnel Client Install Command Lines Via Package Managers
+  auto_generated_guid: 5fbf4fdb-5b96-44ca-bc25-411c2a07c72e
+  description: |
+    Starts `cmd.exe` child processes whose command lines carry the package manager commands used to install tunnelling
+    clients: `npx localtunnel`, `cargo install sendme`, `composer global require beyondcode/expose` and
+    `go install github.com/tailscale/tailcat`. The commands are only echoed. No package manager runs and nothing is
+    downloaded.
+    Sigma rule: Tunnelling Client Installed Via Package Manager.
+    Reference: https://github.com/LOTTunnels/LOTTunnels.github.io/blob/d6fc42602ff543595b49b6f735f1e353be66bc35/_lottunnels/Binaries/localtunnels.md
+  supported_platforms:
+  - windows
+  executor:
+    command: |
+      cmd.exe /c echo npx localtunnel --port 80
+      cmd.exe /c echo cargo install sendme
+      cmd.exe /c echo composer global require beyondcode/expose
+      cmd.exe /c echo go install github.com/tailscale/tailcat@latest
+    name: command_prompt
+    elevation_required: false
+- name: PsExec Download Command Lines From live.sysinternals.com
+  auto_generated_guid: edce8410-1127-466e-bb96-086f96bedeb6
+  description: |
+    Starts `cmd.exe` child processes whose command lines name PsExec on `live.sysinternals.com` together with a downloader
+    keyword (`copy` with the WebDAV path and `curl`). The commands are only echoed. Nothing is downloaded and no connection is made.
+    Sigma rule: Potential PsExec Staging - Download From Live Sysinternals Via Command Line.
+    Reference: https://securelist.com/the-gentlemen-raas/120447/
+  supported_platforms:
+  - windows
+  input_arguments:
+    out_file:
+      description: 'Destination named in the echoed commands; nothing is written.'
+      type: path
+      default: '%TEMP%\PsExec.exe'
+  executor:
+    command: |
+      cmd.exe /c echo copy \\live.sysinternals.com\tools\PsExec.exe #{out_file}
+      cmd.exe /c echo curl https://live.sysinternals.com/PsExec64.exe -o #{out_file}
+    name: powershell
+    elevation_required: false
+- name: Script File Written By A Process Named TeamViewer.exe
+  auto_generated_guid: 03154ece-6e79-4fe2-a1d7-c18fcd6bf5c5
+  description: |
+    Copies the genuine `cmd.exe` to a throwaway folder as `TeamViewer.exe` and uses it to write a `.ps1` file. This mimics the
+    file transfer feature of TeamViewer, which operators abuse to drop scripts and executables, without installing
+    TeamViewer. The written file only contains a comment. Cleanup removes the folder and the file.
+    Sigma rule: Remote Access Tool - Potential File Transfer Of Executable Or Script Via TeamViewer.
+    References: https://www.huntress.com/blog/ransomware-deployment-attempts-via-teamviewer and https://www.bleepingcomputer.com/news/security/teamviewer-abused-to-breach-networks-in-new-ransomware-attacks/
+  supported_platforms:
+  - windows
+  input_arguments:
+    work_dir:
+      description: 'Throwaway folder that holds the renamed copy of cmd.exe.'
+      type: path
+      default: 'C:\Users\Public\AtomicRedTeam\TeamViewer'
+    target_file:
+      description: 'Script file written by the renamed process.'
+      type: path
+      default: 'C:\Users\Public\AtomicTeamViewer.ps1'
+  executor:
+    command: |
+      New-Item -ItemType Directory -Path "#{work_dir}" -Force | Out-Null
+      Copy-Item -Path "$env:SystemRoot\System32\cmd.exe" -Destination "#{work_dir}\TeamViewer.exe" -Force
+      Start-Process -FilePath "#{work_dir}\TeamViewer.exe" -ArgumentList '/c echo # Atomic Red Team test> "#{target_file}"' -Wait -NoNewWindow
+    cleanup_command: |
+      Remove-Item -Path "#{work_dir}" -Recurse -Force -ErrorAction Ignore
+      Remove-Item -Path "#{target_file}" -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: false
+- name: WebDAV And Cloudflare Tunnel Paths In A LOLBin Command Line
+  auto_generated_guid: 580e77fd-3381-4a0e-bb0b-e87cbaa220e4
+  description: |
+    Starts `cmd.exe` child processes whose command lines carry a Cloudflare tunnel host name and WebDAV UNC paths
+    (`@SSL\DavWWWRoot\`, `\webdav\`), the pattern used to fetch payloads from WebDAV shares behind tunnels. The paths are only
+    echoed. No WebDAV client or network connection is involved.
+    Sigma rule: Suspicious WebDAV Or Tunnel Path In Script Interpreter Or LOLBin Command Line.
+    References: https://www.proofpoint.com/us/blog/threat-insight/threat-actor-abuses-cloudflare-tunnels-deliver-rats and https://www.securonix.com/blog/analyzing_serpentinecloud-threat-actors-abuse-cloudflare-tunnels-threat-research/
+  supported_platforms:
+  - windows
+  input_arguments:
+    tunnel_host:
+      description: 'Tunnel host name echoed in the command line.'
+      type: string
+      default: 'atomic-test.trycloudflare.com'
+  executor:
+    command: |
+      cmd.exe /c echo #{tunnel_host}
+      cmd.exe /c echo \\#{tunnel_host}@SSL\DavWWWRoot\payload.lnk
+      cmd.exe /c echo \\atomic.example.net\webdav\payload.lnk
+    name: powershell
+    elevation_required: false
+- name: Connection To The Dropbox API Host Names From PowerShell (Loopback)
+  auto_generated_guid: 8c6d4011-7671-4641-b792-10a996799485
+  description: |
+    Maps `api.dropboxapi.com` and `content.dropboxapi.com` to two different loopback addresses in the hosts file (so that each
+    name can be recovered from its address), opens a listener on an ephemeral port of each address and connects to both names from PowerShell, so that Sysmon logs network connections to
+    the Dropbox API host names without any traffic leaving the host. Cleanup restores the hosts file.
+    Sigma rule: Suspicious Dropbox API Usage.
+    References: https://www.zscaler.com/blogs/security-research/new-espionage-attack-molerats-apt-targeting-users-middle-east and https://app.any.run/tasks/7e906adc-9d11-447f-8641-5f40375ecebb
+  supported_platforms:
+  - windows
+  input_arguments:
+    loopback_ip_1:
+      description: 'Loopback address mapped to api.dropboxapi.com; a listener binds an ephemeral port on it.'
+      type: string
+      default: '127.0.0.2'
+    loopback_ip_2:
+      description: 'Loopback address mapped to content.dropboxapi.com; a listener binds an ephemeral port on it.'
+      type: string
+      default: '127.0.0.3'
+  executor:
+    command: |
+      $map = @(
+        @{ Ip = '#{loopback_ip_1}'; Name = 'api.dropboxapi.com' },
+        @{ Ip = '#{loopback_ip_2}'; Name = 'content.dropboxapi.com' }
+      )
+      $hostsFile = "$env:SystemRoot\System32\drivers\etc\hosts"
+      Copy-Item -Path $hostsFile -Destination "$env:TEMP\atomic_hosts_dropbox.bak" -Force
+      foreach ($m in $map) { Add-Content -Path $hostsFile -Value "`n$($m.Ip) $($m.Name) # AtomicRedTeam" }
+      ipconfig /flushdns | Out-Null
+      foreach ($m in $map) {
+        $listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Parse($m.Ip), 0)
+        $listener.Start()
+        $port = $listener.LocalEndpoint.Port
+        $c = New-Object System.Net.Sockets.TcpClient
+        $c.Connect($m.Name, $port)
+        $c.Close()
+        $listener.Stop()
+      }
+    cleanup_command: |
+      $b = "$env:TEMP\atomic_hosts_dropbox.bak"
+      if (Test-Path $b) {
+        Copy-Item -Path $b -Destination "$env:SystemRoot\System32\drivers\etc\hosts" -Force
+        Remove-Item -Path $b -Force
+      }
+      ipconfig /flushdns | Out-Null
+    name: powershell
+    elevation_required: true
