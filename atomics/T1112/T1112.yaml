@@ -1507,6 +1507,7 @@ atomic_tests:
     The DNS Server reads these values at service start only and the test does not restart the service, so nothing is blocked or unblocked. The original values are saved and restored by the cleanup
     (the key is deleted when it did not exist, for example on a host without the DNS Server role).
     Sigma rule exercised: Potential DNS Server Global Query Block List Tampering (registry_set_dns_server_global_query_block_list_tampering).
+    References: https://www.netspi.com/blog/technical-blog/network-penetration-testing/adidns-revisited/ and https://github.com/elastic/detection-rules/blob/f4ef34b1c996da53880053dd497ca546c1b0bbfa/rules/windows/defense_evasion_reg_disable_enableglobalqueryblocklist.toml
   supported_platforms:
   - windows
   input_arguments:
