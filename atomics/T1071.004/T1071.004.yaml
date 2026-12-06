@@ -127,7 +127,7 @@ atomic_tests:
     DNS or C2 traffic over HTTPS. Only the lookup of the host name is made, no DoH request is sent.
     The lookup does not need internet access: Sysmon logs the DNS query (event 22) whether or not it is answered.
     Exercises the Sigma rule "Potential DNS Over HTTPS Usage By Non-Browser Process" (elhoim/sigma#276).
-    The existing T1572 "DNS over HTTPS" tests use an IP address (`https://8.8.8.8/resolve`) for the DoH server and does not query a provider name.
+    The existing T1572 "DNS over HTTPS" tests use an IP address (`https://8.8.8.8/resolve`) for the DoH server and do not query a provider name.
   supported_platforms:
   - windows
   input_arguments:
