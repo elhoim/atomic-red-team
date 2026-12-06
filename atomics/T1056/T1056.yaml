@@ -57,8 +57,8 @@ atomic_tests:
     name: sh
     elevation_required: false
     command: |
-      mkdir -p "#{stub_dir}"
+      mkdir -m 700 "#{stub_dir}" || exit 1
       cp -L /bin/true "#{stub_dir}/pamspy"
       "#{stub_dir}/pamspy" -p "#{libpam_path}" -d "#{stub_dir}/creds.txt"
     cleanup_command: |
-      rm -rf "#{stub_dir}"
+      if [ -d "#{stub_dir}" ] && [ ! -L "#{stub_dir}" ] && [ -O "#{stub_dir}" ]; then rm -rf "#{stub_dir}"; fi
