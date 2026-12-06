@@ -26,3 +26,43 @@ atomic_tests:
       del #{script_path} >nul 2>&1
       del "%USERPROFILE%\desktop\T1037.001-log.txt" >nul 2>&1
     name: command_prompt
+- name: Logon Script File Created in the Local Replication Import Scripts Directory
+  auto_generated_guid: c65c56c8-78ea-48f1-bc2d-af205e2c91ee
+  description: |
+    Creates a batch file in `%SystemRoot%\System32\Repl\Import\Scripts`, the legacy NETLOGON replication import directory that holds logon scripts
+    for accounts whose script path points at it. Writing a script there is a persistence technique for accounts that run a logon script from the local machine.
+    The directory is created when it does not exist (it normally exists on domain controllers only) and removed by the cleanup only when the test created it.
+    The batch file only contains a comment.
+    Sigma rule exercised: Potential Persistence Via File Creation In Local Logon Script Directory (file_event_win_logon_script_repl_import_scripts).
+  supported_platforms:
+  - windows
+  input_arguments:
+    script_dir:
+      description: "Directory that receives the logon script"
+      type: path
+      default: "C:\\Windows\\System32\\Repl\\Import\\Scripts"
+    script_name:
+      description: "Name of the logon script"
+      type: string
+      default: "atomic_logon.bat"
+  executor:
+    command: |
+      $dir = "#{script_dir}"
+      $marker = "$env:TEMP\T1037.001_repl_dir_created.txt"
+      if (-not (Test-Path $dir)) {
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        Set-Content -Path $marker -Value $dir
+      }
+      Set-Content -Path "$dir\#{script_name}" -Value "@echo off`r`nrem Atomic Red Team T1037.001 test logon script"
+    cleanup_command: |
+      $dir = "#{script_dir}"
+      Remove-Item -Path "$dir\#{script_name}" -Force -ErrorAction Ignore
+      $marker = "$env:TEMP\T1037.001_repl_dir_created.txt"
+      if (Test-Path $marker) {
+        foreach ($d in @($dir, (Split-Path $dir -Parent), (Split-Path (Split-Path $dir -Parent) -Parent))) {
+          if ((Test-Path $d) -and (@(Get-ChildItem -Path $d -Force).Count -eq 0) -and ($d -match '\\Repl(\\Import[s]?(\\Scripts)?)?$')) { Remove-Item -Path $d -Force -ErrorAction Ignore }
+        }
+        Remove-Item -Path $marker -Force -ErrorAction Ignore
+      }
+    name: powershell
+    elevation_required: true
