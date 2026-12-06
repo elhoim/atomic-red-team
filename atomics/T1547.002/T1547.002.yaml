@@ -19,3 +19,32 @@ atomic_tests:
       rm -force C:\windows\system32\package.dll
     name: powershell
     elevation_required: true
+- name: IdentityStore Authentication Package Plug-in DLL Path Registered
+  auto_generated_guid: 036b633a-8e32-422a-932f-79866a8cdf92
+  description: |
+    At start-up `lsass.exe` enumerates the provider keys of `HKLM\SOFTWARE\Microsoft\IdentityStore\Providers` and loads the library named by the `ApPluginDLLPath`
+    value of each provider that is enabled through `LoadParameters\Enabled`, which an attacker can use to get a library loaded into `lsass.exe`.
+    The test creates a throwaway provider key with an `ApPluginDLLPath` value that names a library that does not exist and does not enable the provider, so nothing is loaded.
+    The key is removed by the cleanup command. The `IdentityStore` key is owned by TrustedInstaller and the write can be denied to administrators on some builds.
+    Exercises the Sigma rule "Potential Persistence Via IdentityStore Authentication Package Plug-in" (a3b3ea18-d480-428d-8738-d794ae4a6d75).
+    Reference: https://www.hexacorn.com/blog/2016/09/29/beyond-good-ol-run-key-part-47/
+  supported_platforms:
+  - windows
+  input_arguments:
+    provider_guid:
+      description: GUID of the throwaway provider key.
+      type: string
+      default: '{7a1c0f5e-3b2d-4c6a-9e84-5d1f0a2b3c48}'
+    plugin_path:
+      description: Path of the library, it does not exist.
+      type: path
+      default: C:\Windows\System32\AtomicTestApPlugin.dll
+  executor:
+    command: |
+      $key = "HKLM:\SOFTWARE\Microsoft\IdentityStore\Providers\#{provider_guid}"
+      New-Item -Path $key -Force -ErrorAction Stop | Out-Null
+      New-ItemProperty -Path $key -Name "ApPluginDLLPath" -Value "#{plugin_path}" -PropertyType String -Force -ErrorAction Stop | Out-Null
+    cleanup_command: |
+      Remove-Item -Path "HKLM:\SOFTWARE\Microsoft\IdentityStore\Providers\#{provider_guid}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
