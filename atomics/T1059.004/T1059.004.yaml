@@ -328,3 +328,26 @@ atomic_tests:
     cleanup_command: |
       # The listener and the shell end by themselves (bounded by timeout) and the port file is removed by the command
       true
+- name: Shell Spawned By A Process Named redis-server
+  auto_generated_guid: 71f2becd-409d-44b8-bc1f-35144513ccff
+  description: |
+    Copies bash to a file named redis-server and uses that copy as the parent of a child shell (`/bin/sh -c id`), the process tree left by a Redis server abused
+    through the replication/module "system.exec" attack (CVE-2022-0543 and rogue-module exploitation). No Redis server is started and nothing is exploited.
+    A trailing `true` keeps bash from replacing itself with the child, so the parent/child pair is visible.
+    Exercises the Sigma rule "Suspicious Child Process Of Redis Server" (proc_creation_lnx_redis_susp_child_process.yml).
+  supported_platforms:
+  - linux
+  input_arguments:
+    stub_dir:
+      description: Directory that receives the renamed copy of bash
+      type: path
+      default: /tmp/atomic-red-team-redis-parent
+  executor:
+    name: sh
+    elevation_required: false
+    command: |
+      mkdir -p "#{stub_dir}"
+      cp -L /bin/bash "#{stub_dir}/redis-server"
+      "#{stub_dir}/redis-server" -c "/bin/sh -c id; true"
+    cleanup_command: |
+      rm -rf "#{stub_dir}"
