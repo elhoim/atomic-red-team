@@ -207,3 +207,620 @@ atomic_tests:
       reg delete HKCU\Software\Microsoft\Office\16.0\Word\Options /v STARTUP-PATH /f
     name: command_prompt
     elevation_required: true
+- name: Application Layer Gateway ISV Plug-in Registration
+  auto_generated_guid: e1d59308-a897-51ab-92ab-ca0383b21f89
+  description: |
+    Registers a throwaway Application Layer Gateway (ALG) ISV plug-in under `HKLM\SOFTWARE\Microsoft\ALG\ISV\{GUID}`.
+    The ALG service (alg.exe) loads the COM server of every GUID registered under this key when it starts, so a new GUID is a persistence and privilege escalation primitive.
+    The GUID used here is not backed by a COM class, so nothing is ever loaded. Cleanup removes the key.
+    Exercises the Sigma rule "Application Layer Gateway ISV Plug-in Registration".
+    References: https://www.hexacorn.com/blog/2018/01/28/beyond-good-ol-run-key-part-71/
+  supported_platforms:
+  - windows
+  input_arguments:
+    plugin_guid:
+      description: GUID of the fake ISV plug-in, it must not be the default FTP plug-in GUID.
+      type: string
+      default: '{11111111-2222-3333-4444-555555555555}'
+    plugin_description:
+      description: Default value written to the plug-in key.
+      type: string
+      default: Atomic Test ALG ISV Plug-in
+  executor:
+    command: |
+      New-Item -Path "HKLM:\SOFTWARE\Microsoft\ALG\ISV\#{plugin_guid}" -Value "#{plugin_description}" -Force | Out-Null
+    cleanup_command: |
+      Remove-Item -Path "HKLM:\SOFTWARE\Microsoft\ALG\ISV\#{plugin_guid}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
+- name: Explorer Folder Shell Verb Hijack With Suspicious Command and Default Verb
+  auto_generated_guid: 78d6218f-f1d8-5ecf-9569-f5b91acab32c
+  description: |
+    Hijacks the Explorer folder context menu in the current user hive. The test adds a `Directory\shell\<verb>\command` verb whose command line uses `mshta.exe`,
+    then creates a `Folder\shell\<verb>\command` verb and makes it the default verb of folders by setting `Folder\shell\(Default)` to the verb name.
+    The command stored in the verbs is the harmless `mshta.exe vbscript:close()` and is only run if a user selects the verb (the default verb is run when a folder is opened). Cleanup removes both verbs and the default value.
+    Exercises the Sigma rule "Potential Persistence Via Explorer Folder Shell Verb Modification".
+    References: https://www.hexacorn.com/blog/2018/05/28/beyond-good-ol-run-key-part-78-2/ and https://www.hexacorn.com/blog/2018/07/29/beyond-good-ol-run-key-part-82/
+  supported_platforms:
+  - windows
+  input_arguments:
+    verb_name:
+      description: Name of the shell verb created under Directory\shell and Folder\shell.
+      type: string
+      default: atomicverb
+    verb_command:
+      description: Command line stored in the verb, it contains a script host keyword.
+      type: string
+      default: mshta.exe vbscript:close()
+  executor:
+    command: |
+      New-Item -Path "HKCU:\Software\Classes\Directory\shell\#{verb_name}\command" -Value "#{verb_command}" -Force | Out-Null
+      New-Item -Path "HKCU:\Software\Classes\Folder\shell\#{verb_name}\command" -Value "#{verb_command}" -Force | Out-Null
+      Set-ItemProperty -Path "HKCU:\Software\Classes\Folder\shell" -Name "(default)" -Value "#{verb_name}"
+    cleanup_command: |
+      Remove-ItemProperty -Path "HKCU:\Software\Classes\Folder\shell" -Name "(default)" -Force -ErrorAction Ignore
+      Remove-Item -Path "HKCU:\Software\Classes\Folder\shell\#{verb_name}" -Recurse -Force -ErrorAction Ignore
+      Remove-Item -Path "HKCU:\Software\Classes\Directory\shell\#{verb_name}" -Recurse -Force -ErrorAction Ignore
+      $k = Get-Item -Path "HKCU:\Software\Classes\Folder\shell" -ErrorAction Ignore; if ($k -and $k.SubKeyCount -eq 0 -and $k.ValueCount -eq 0) { Remove-Item -Path $k.PSPath -Force -ErrorAction Ignore }
+    name: powershell
+- name: The Bat! Plug-In Configuration File Creation (TBPlugin.INI)
+  auto_generated_guid: 411f78d2-1da0-5cca-9923-214ac09c7c05
+  description: |
+    The Bat! reads `TBPlugin.INI` from its data directory and loads the plug-in libraries listed in it at start-up, which makes the file a persistence location.
+    The test writes a `TBPlugin.INI` file with an empty `[Plugins]` section under a fake The Bat! application data directory using PowerShell. The Bat! does not need to be installed. Cleanup removes the file and the directory.
+    Exercises the Sigma rule "Potential Persistence Via The Bat! Plug-In Configuration File Modification".
+    References: https://www.hexacorn.com/blog/2018/12/02/beyond-good-ol-run-key-part-95/ and https://www.welivesecurity.com/wp-content/uploads/2018/08/Eset-Turla-Outlook-Backdoor.pdf
+  supported_platforms:
+  - windows
+  input_arguments:
+    thebat_dir:
+      description: Directory standing in for the The Bat! data directory.
+      type: path
+      default: $env:APPDATA\The Bat! Atomic
+  executor:
+    command: |
+      New-Item -Path "#{thebat_dir}\TBPlugin.INI" -ItemType File -Value "[Plugins]" -Force | Out-Null
+    cleanup_command: |
+      Remove-Item -Path "#{thebat_dir}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+- name: SQL Server Management Studio Add-In Registration
+  auto_generated_guid: 73892543-7264-5c59-b6cb-23af9f823338
+  description: |
+    Registers a SQL Server Management Studio (SSMS) add-in by writing an `Assembly` value under `HKLM\SOFTWARE\Microsoft\Microsoft SQL Server\<version>\Tools\Shell\Addins\<name>`.
+    SSMS loads the registered assembly each time it starts. A made-up version key is used so that SSMS does not have to be installed and no existing configuration is changed; the assembly path points to a file that does not exist.
+    Cleanup removes the made-up version key.
+    Exercises the Sigma rule "SQL Server Management Studio Add-In Registration".
+    References: https://www.hexacorn.com/blog/2019/09/28/beyond-good-ol-run-key-part-117/
+  supported_platforms:
+  - windows
+  input_arguments:
+    sql_version:
+      description: Made-up SQL Server version key, it is deleted entirely by cleanup so it must not be a real installed version.
+      type: string
+      default: '999'
+    addin_assembly:
+      description: Path stored in the Assembly value.
+      type: path
+      default: C:\Users\Public\AtomicSsmsAddin.dll
+  executor:
+    command: |
+      if (-not (Test-Path "HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\#{sql_version}\Tools\Shell\Addins\AtomicAddin")) { New-Item -Path "HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\#{sql_version}\Tools\Shell\Addins\AtomicAddin" -Force | Out-Null }
+      New-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\#{sql_version}\Tools\Shell\Addins\AtomicAddin" -Name "Assembly" -Value "#{addin_assembly}" -PropertyType String -Force | Out-Null
+    cleanup_command: |
+      Remove-Item -Path "HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\#{sql_version}" -Recurse -Force -ErrorAction Ignore
+      $k = Get-Item -Path "HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server" -ErrorAction Ignore; if ($k -and $k.SubKeyCount -eq 0 -and $k.ValueCount -eq 0) { Remove-Item -Path $k.PSPath -Force -ErrorAction Ignore }
+    name: powershell
+    elevation_required: true
+- name: AeDebugProtected ProtectedDebugger Registry Value
+  auto_generated_guid: 4aac8d4a-6776-5e15-88fc-4069e9cf05e2
+  description: |
+    Sets the `ProtectedDebugger` value under `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\AeDebugProtected`. Windows starts this debugger when a protected process crashes (the protected-process counterpart of the AeDebug `Debugger` value), which makes it a persistence and privilege escalation location.
+    The value is a harmless command line (`cmd.exe /c exit`). Cleanup removes the value, and the key if it was created by the test and is now empty.
+    Exercises the Sigma rule "Potential Persistence Via AeDebugProtected ProtectedDebugger Registry Value".
+    References: https://www.hexacorn.com/blog/2019/10/11/beyond-good-ol-run-key-part-119/
+  supported_platforms:
+  - windows
+  input_arguments:
+    debugger_command:
+      description: Command line stored in the ProtectedDebugger value.
+      type: string
+      default: C:\Windows\System32\cmd.exe /c exit
+  executor:
+    command: |
+      if (-not (Test-Path "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\AeDebugProtected")) { New-Item -Path "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\AeDebugProtected" -Force | Out-Null }
+      New-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\AeDebugProtected" -Name "ProtectedDebugger" -Value "#{debugger_command}" -PropertyType String -Force | Out-Null
+    cleanup_command: |
+      Remove-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\AeDebugProtected" -Name "ProtectedDebugger" -Force -ErrorAction Ignore
+      $k = Get-Item -Path "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\AeDebugProtected" -ErrorAction Ignore; if ($k -and $k.SubKeyCount -eq 0 -and $k.ValueCount -eq 0) { Remove-Item -Path $k.PSPath -Force -ErrorAction Ignore }
+    name: powershell
+    elevation_required: true
+- name: Explorer AppKey ShellExecute Value
+  auto_generated_guid: a0ce4e82-65e0-59de-ac84-942403281fea
+  description: |
+    Explorer maps the keyboard application keys (for example the calculator or mail keys) to the command in `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\AppKey\<n>\ShellExecute`, so the value is a user level persistence and execution location.
+    The test writes the value under an application key number that no keyboard uses. The command is harmless (`cmd.exe /c exit`). Cleanup removes the key.
+    Exercises the Sigma rule "Potential Persistence Via Explorer AppKey ShellExecute Value".
+    References: https://www.hexacorn.com/blog/2018/07/06/beyond-good-ol-run-key-part-80/ and https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-appcommand
+  supported_platforms:
+  - windows
+  input_arguments:
+    appkey_number:
+      description: AppKey number to use, pick one that is not mapped to a real key.
+      type: string
+      default: '199'
+    appkey_command:
+      description: Command stored in the ShellExecute value.
+      type: string
+      default: C:\Windows\System32\cmd.exe /c exit
+  executor:
+    command: |
+      if (-not (Test-Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\AppKey\#{appkey_number}")) { New-Item -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\AppKey\#{appkey_number}" -Force | Out-Null }
+      New-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\AppKey\#{appkey_number}" -Name "ShellExecute" -Value "#{appkey_command}" -PropertyType String -Force | Out-Null
+    cleanup_command: |
+      Remove-Item -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\AppKey\#{appkey_number}" -Recurse -Force -ErrorAction Ignore
+      $k = Get-Item -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\AppKey" -ErrorAction Ignore; if ($k -and $k.SubKeyCount -eq 0 -and $k.ValueCount -eq 0) { Remove-Item -Path $k.PSPath -Force -ErrorAction Ignore }
+    name: powershell
+- name: Legacy CPL Map ShellExecute and AppletCanonicalName Values
+  auto_generated_guid: 2f981c7c-a7ad-5e0c-bcbb-6c70854a1cdf
+  description: |
+    Adds an entry to the `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Control Panel\Legacy CPL Map` key. Explorer and the Control Panel read the `ShellExecute` and `AppletCanonicalName` values of each entry to launch a command when the legacy control panel item is opened.
+    The test writes both values with a harmless command (`cmd.exe /c exit`). Cleanup removes the entry.
+    Exercises the Sigma rule "Potential Persistence Via Legacy CPL Map Registry Key".
+    References: https://www.hexacorn.com/blog/2017/01/16/beyond-good-ol-run-key-part-54/
+  supported_platforms:
+  - windows
+  input_arguments:
+    cpl_name:
+      description: Name of the legacy CPL map entry.
+      type: string
+      default: AtomicTestApplet
+    cpl_command:
+      description: Command stored in the ShellExecute value.
+      type: string
+      default: C:\Windows\System32\cmd.exe /c exit
+  executor:
+    command: |
+      if (-not (Test-Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Control Panel\Legacy CPL Map\#{cpl_name}")) { New-Item -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Control Panel\Legacy CPL Map\#{cpl_name}" -Force | Out-Null }
+      New-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Control Panel\Legacy CPL Map\#{cpl_name}" -Name "ShellExecute" -Value "#{cpl_command}" -PropertyType String -Force | Out-Null
+      New-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Control Panel\Legacy CPL Map\#{cpl_name}" -Name "AppletCanonicalName" -Value "Atomic.Test.Applet" -PropertyType String -Force | Out-Null
+    cleanup_command: |
+      Remove-Item -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Control Panel\Legacy CPL Map\#{cpl_name}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
+- name: MUI CallbackDlls DllPath Registry Value
+  auto_generated_guid: 4a2dd682-9cda-542e-bff5-77d0068d04b1
+  description: |
+    The Multilingual User Interface (MUI) loader reads `HKLM\SYSTEM\CurrentControlSet\Control\MUI\CallbackDlls\<name>\DllPath` and loads the listed library, which makes the value a DLL loading persistence location.
+    The test writes a `DllPath` value that points to a file that does not exist, then removes it again after a short pause so that no library is ever loaded; cleanup removes the key if the test was interrupted.
+    Exercises the Sigma rule "Potential Persistence Via MUI CallbackDlls Registry Key".
+    References: https://www.hexacorn.com/blog/2018/10/12/beyond-good-ol-run-key-part-93/
+  supported_platforms:
+  - windows
+  input_arguments:
+    callback_name:
+      description: Name of the CallbackDlls entry.
+      type: string
+      default: AtomicTestCallback
+    callback_dll:
+      description: Path stored in the DllPath value, the file does not exist.
+      type: path
+      default: C:\Users\Public\AtomicMuiCallback.dll
+  executor:
+    command: |
+      if (-not (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Control\MUI\CallbackDlls\#{callback_name}")) { New-Item -Path "HKLM:\SYSTEM\CurrentControlSet\Control\MUI\CallbackDlls\#{callback_name}" -Force | Out-Null }
+      New-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\MUI\CallbackDlls\#{callback_name}" -Name "DllPath" -Value "#{callback_dll}" -PropertyType String -Force | Out-Null
+      Start-Sleep -Seconds 2
+      Remove-Item -Path "HKLM:\SYSTEM\CurrentControlSet\Control\MUI\CallbackDlls\#{callback_name}" -Recurse -Force
+    cleanup_command: |
+      Remove-Item -Path "HKLM:\SYSTEM\CurrentControlSet\Control\MUI\CallbackDlls\#{callback_name}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
+- name: Windows Error Reporting RuntimeExceptionHelperModules Registration
+  auto_generated_guid: 6a0a3d72-93c8-5718-86f3-d7c7a664a332
+  description: |
+    Windows Error Reporting loads the libraries registered as value names under `HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting\RuntimeExceptionHelperModules` (DWORD data 0) into the process that crashed, which makes the key a persistence and code injection location.
+    The test registers a library path outside `Program Files` and the Windows default libraries. The file does not exist, so nothing is loaded. Cleanup removes the value.
+    Exercises the Sigma rule "Potential Persistence Via WER Runtime Exception Helper Module Registration".
+    References: https://www.hexacorn.com/blog/2018/09/08/beyond-good-ol-run-key-part-88/ and https://learn.microsoft.com/en-us/windows/win32/wer/wer-settings
+  supported_platforms:
+  - windows
+  input_arguments:
+    helper_module:
+      description: Library path used as the value name.
+      type: path
+      default: C:\Users\Public\AtomicWerHelper.dll
+  executor:
+    command: |
+      if (-not (Test-Path "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\RuntimeExceptionHelperModules")) { New-Item -Path "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\RuntimeExceptionHelperModules" -Force | Out-Null }
+      New-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\RuntimeExceptionHelperModules" -Name "#{helper_module}" -Value 0 -PropertyType DWord -Force | Out-Null
+    cleanup_command: |
+      Remove-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\RuntimeExceptionHelperModules" -Name "#{helper_module}" -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
+- name: JDK_JAVA_OPTIONS User Environment Variable With a Java Agent
+  auto_generated_guid: 3134b253-e6e6-546d-b963-b3aa4e14ff58
+  description: |
+    Java loads the agent library or jar named by `-javaagent:`, `-agentpath:`, `-agentlib:` and `-Xbootclasspath` in the `JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`, `JDK_JAVA_OPTIONS`, `IBM_JAVA_OPTIONS` and `OPENJ9_JAVA_OPTIONS` environment variables into every Java process started afterwards, a persistence and injection technique.
+    The test sets the user environment variable `JDK_JAVA_OPTIONS` (stored under `HKCU\Environment`) to a `-javaagent:` option that names a file that does not exist, and removes it again after a short pause so that no Java process started in between is affected. The test stops without changing anything if the variable already exists. Java does not need to be installed.
+    Exercises the Sigma rule "Potential Persistence Via Java Agent In Java Options Environment Variable".
+    References: https://www.hexacorn.com/blog/2017/09/27/beyond-good-ol-run-key-part-65/ and https://docs.oracle.com/javase/8/docs/technotes/guides/troubleshoot/envvars002.html
+  supported_platforms:
+  - windows
+  input_arguments:
+    variable_name:
+      description: Java options variable to set, it must not exist yet.
+      type: string
+      default: JDK_JAVA_OPTIONS
+    agent_option:
+      description: Value written to the variable.
+      type: string
+      default: '-javaagent:C:\Users\Public\atomic-agent.jar'
+  executor:
+    command: |
+      if (Get-ItemProperty -Path "HKCU:\Environment" -Name "#{variable_name}" -ErrorAction Ignore) { Write-Host "#{variable_name} already exists, not overwriting it"; exit 1 }
+      New-ItemProperty -Path "HKCU:\Environment" -Name "#{variable_name}" -Value "#{agent_option}" -PropertyType String -Force | Out-Null
+      Start-Sleep -Seconds 2
+      Remove-ItemProperty -Path "HKCU:\Environment" -Name "#{variable_name}" -Force
+    cleanup_command: |
+      $v = Get-ItemProperty -Path "HKCU:\Environment" -Name "#{variable_name}" -ErrorAction Ignore
+      if ($v -and $v."#{variable_name}" -eq "#{agent_option}") { Remove-ItemProperty -Path "HKCU:\Environment" -Name "#{variable_name}" -Force -ErrorAction Ignore }
+    name: powershell
+- name: ntsd.exe Launched by svchost.exe With Local Session Manager Debugger Arguments
+  auto_generated_guid: b1cbc3a5-cc1d-569c-b4a6-42aed6c8b8da
+  description: |
+    When the `Debugger` value of the Terminal Services key is set, the Local Session Manager (hosted in svchost.exe, lsm.exe on older systems) starts `ntsd.exe -d -G -x -p <pid>` against the session service.
+    The test reproduces the process tree without the registry change: renamed copies of cmd.exe stand in for `svchost.exe` (parent) and `ntsd.exe` (child) in a throwaway directory, and the child receives the same switches. Nothing is debugged.
+    Cleanup removes the directory.
+    Exercises the Sigma rule "Potential Local Session Manager Debugger Hijack - Ntsd Launched By Svchost".
+    References: https://www.hexacorn.com/blog/2017/04/02/beyond-good-ol-run-key-part-61/
+  supported_platforms:
+  - windows
+  input_arguments:
+    work_dir:
+      description: Directory holding the renamed copies of cmd.exe.
+      type: path
+      default: $env:TEMP\AtomicNtsdLsm
+  executor:
+    command: |
+      New-Item -Path "#{work_dir}" -ItemType Directory -Force | Out-Null
+      Copy-Item -Path "$env:windir\System32\cmd.exe" -Destination "#{work_dir}\svchost.exe" -Force
+      Copy-Item -Path "$env:windir\System32\cmd.exe" -Destination "#{work_dir}\ntsd.exe" -Force
+      Start-Process -FilePath "#{work_dir}\svchost.exe" -ArgumentList "/c ntsd.exe /c echo atomic -d -G -x -p 4" -WorkingDirectory "#{work_dir}" -WindowStyle Hidden -Wait
+    cleanup_command: |
+      Remove-Item -Path "#{work_dir}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+- name: Terminal Server Debugger, DebugTS and LSMBreakOnStart Registry Values
+  auto_generated_guid: cc3be5db-1932-57a3-a4b1-8c1f512d72d7
+  description: |
+    The Local Session Manager honours the `Debugger`, `DebugTS` and `LSMBreakOnStart` values of `HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server` and starts the named debugger against the Terminal Services session service, a privilege escalation and persistence primitive.
+    The test writes the three values and removes them again after a short pause, so that the Terminal Services service is never started under a debugger (`LSMBreakOnStart` would otherwise stall it). Cleanup removes the values again in case the test was interrupted.
+    Exercises the Sigma rule "Potential Persistence Via Local Session Manager Debugger Values".
+    References: https://www.hexacorn.com/blog/2017/04/02/beyond-good-ol-run-key-part-61/
+  supported_platforms:
+  - windows
+  input_arguments:
+    debugger_command:
+      description: Command line stored in the Debugger value.
+      type: string
+      default: C:\Windows\System32\cmd.exe /c exit
+  executor:
+    command: |
+      $k = "HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server"
+      New-ItemProperty -Path $k -Name "Debugger" -Value "#{debugger_command}" -PropertyType String -Force | Out-Null
+      New-ItemProperty -Path $k -Name "DebugTS" -Value "1" -PropertyType String -Force | Out-Null
+      New-ItemProperty -Path $k -Name "LSMBreakOnStart" -Value 1 -PropertyType DWord -Force | Out-Null
+      Start-Sleep -Seconds 2
+      Remove-ItemProperty -Path $k -Name "Debugger","DebugTS","LSMBreakOnStart" -Force
+    cleanup_command: |
+      Remove-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server" -Name "Debugger","DebugTS","LSMBreakOnStart" -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
+- name: OCSetup and OptionalComponents Component Installer Values
+  auto_generated_guid: 35c037a5-4b85-5e2e-87ad-8735f159722b
+  description: |
+    Windows optional component setup (ocsetup.exe) runs the installer named in the `Component`, `CustomSetup` and `PatchFiles` values under `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Setup\OCSetup\Components\<name>` and in `CustomSetup` under `...\Setup\OptionalComponents\<name>`.
+    The test writes an `.exe` path to `OCSetup\Components\<name>\Component` and an `.msi` path to `OptionalComponents\<name>\CustomSetup`. The files do not exist and nothing is installed. Cleanup removes both keys.
+    Exercises the Sigma rule "OCSetup Component Registry Value Set To Installer File".
+    References: https://www.hexacorn.com/blog/2019/11/09/beyond-good-ol-run-key-part-122/
+  supported_platforms:
+  - windows
+  input_arguments:
+    component_name:
+      description: Name of the fake optional component.
+      type: string
+      default: AtomicTestComponent
+    component_exe:
+      description: Executable path stored in the OCSetup Component value.
+      type: path
+      default: C:\Users\Public\AtomicSetup.exe
+    component_msi:
+      description: MSI path stored in the OptionalComponents CustomSetup value.
+      type: path
+      default: C:\Users\Public\AtomicSetup.msi
+  executor:
+    command: |
+      $setup = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Setup"
+      if (-not (Test-Path "$setup\OCSetup\Components\#{component_name}")) { New-Item -Path "$setup\OCSetup\Components\#{component_name}" -Force | Out-Null }
+      New-ItemProperty -Path "$setup\OCSetup\Components\#{component_name}" -Name "Component" -Value "#{component_exe}" -PropertyType String -Force | Out-Null
+      if (-not (Test-Path "$setup\OptionalComponents\#{component_name}")) { New-Item -Path "$setup\OptionalComponents\#{component_name}" -Force | Out-Null }
+      New-ItemProperty -Path "$setup\OptionalComponents\#{component_name}" -Name "CustomSetup" -Value "#{component_msi}" -PropertyType String -Force | Out-Null
+    cleanup_command: |
+      $setup = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Setup"
+      Remove-Item -Path "$setup\OCSetup\Components\#{component_name}" -Recurse -Force -ErrorAction Ignore
+      Remove-Item -Path "$setup\OptionalComponents\#{component_name}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
+- name: Inno Setup Uninstaller File Written Under Program Files by a Scripting Process
+  auto_generated_guid: e6672c49-a139-5637-a29d-253b0ba7b0fb
+  description: |
+    Inno Setup applications keep their uninstaller as `unins000.exe` with its data file `unins000.dat`, and a user who runs the uninstaller runs whatever file is at that path. Writing the files from a scripting or download tool under `Program Files` is a persistence and DLL-planting-like trick.
+    The test creates a fake application directory under `C:\Program Files` and writes `unins000.exe` (a copy of a harmless system binary) and `unins000.dat` there with PowerShell. Cleanup removes the directory.
+    Exercises the Sigma rule "Potential Inno Setup Uninstaller Hijack Via Unins000 File Creation".
+    References: https://www.hexacorn.com/blog/2019/02/02/beyond-good-ol-run-key-part-101/ and https://jrsoftware.org/inno-setup/documentation/topic_runsection.htm
+  supported_platforms:
+  - windows
+  input_arguments:
+    app_dir:
+      description: Fake application directory under Program Files.
+      type: path
+      default: C:\Program Files\AtomicInnoApp
+  executor:
+    command: |
+      New-Item -Path "#{app_dir}" -ItemType Directory -Force | Out-Null
+      Copy-Item -Path "$env:windir\System32\hostname.exe" -Destination "#{app_dir}\unins000.exe" -Force
+      Set-Content -Path "#{app_dir}\unins000.dat" -Value "atomic"
+    cleanup_command: |
+      Remove-Item -Path "#{app_dir}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
+- name: Uninstall Entry UninstallString and QuietUninstallString Hijack
+  auto_generated_guid: ad0834c5-6e44-5946-9bb4-879fd399d564
+  description: |
+    Creates a per-user Uninstall entry whose `UninstallString` runs PowerShell and whose `QuietUninstallString` points to an executable in a world-writable directory. The strings are run when a user removes the program from Settings or the control panel, so a modified value is a user-interaction persistence trigger.
+    The strings are only stored, never run. Cleanup removes the entry.
+    Exercises the Sigma rule "Potential Persistence Via Uninstall String Hijack".
+    References: https://www.hexacorn.com/blog/2019/02/02/beyond-good-ol-run-key-part-101/ and https://learn.microsoft.com/en-us/windows/win32/msi/uninstall-registry-key
+  supported_platforms:
+  - windows
+  input_arguments:
+    app_key:
+      description: Name of the fake Uninstall entry.
+      type: string
+      default: AtomicTestApp
+    uninstall_string:
+      description: Command stored in UninstallString.
+      type: string
+      default: powershell.exe -NoProfile -Command exit
+    quiet_uninstall_string:
+      description: Command stored in QuietUninstallString.
+      type: string
+      default: C:\Users\Public\AtomicUninstall.exe /S
+  executor:
+    command: |
+      $k = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\#{app_key}"
+      if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
+      New-ItemProperty -Path $k -Name "DisplayName" -Value "Atomic Test Application" -PropertyType String -Force | Out-Null
+      New-ItemProperty -Path $k -Name "UninstallString" -Value "#{uninstall_string}" -PropertyType String -Force | Out-Null
+      New-ItemProperty -Path $k -Name "QuietUninstallString" -Value "#{quiet_uninstall_string}" -PropertyType String -Force | Out-Null
+    cleanup_command: |
+      Remove-Item -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\#{app_key}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+- name: AutoPlay Handler and WIA Registered Application Registration
+  auto_generated_guid: 38b67b07-0586-5c46-9b8d-d9f027e05d6d
+  description: |
+    Registers a user AutoPlay handler (`HKCU\...\Explorer\AutoplayHandlers\Handlers\<name>\InitCmdLine` with its `InvokeProgID` and `InvokeVerb`) and a still image event application under `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\StillImage\Registered Applications`.
+    Windows runs these commands when media is inserted or a camera event arrives, so they are persistence triggers. The commands stored are harmless (`cmd.exe /c exit`) and no device event occurs. Cleanup removes the entries.
+    Exercises the Sigma rule "AutoPlay Or Still Image Event Handler Registration".
+    References: https://www.hexacorn.com/blog/2019/09/07/beyond-good-ol-run-key-part-114/ and https://www.hexacorn.com/blog/2012/07/23/beyond-good-ol-run-key/
+  supported_platforms:
+  - windows
+  input_arguments:
+    handler_name:
+      description: Name of the fake AutoPlay handler and of the still image application value.
+      type: string
+      default: AtomicTestHandler
+    handler_command:
+      description: Command stored in InitCmdLine and in the still image application value.
+      type: string
+      default: C:\Windows\System32\cmd.exe /c exit
+  executor:
+    command: |
+      $h = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\AutoplayHandlers\Handlers\#{handler_name}"
+      if (-not (Test-Path $h)) { New-Item -Path $h -Force | Out-Null }
+      New-ItemProperty -Path $h -Name "InitCmdLine" -Value "#{handler_command}" -PropertyType String -Force | Out-Null
+      New-ItemProperty -Path $h -Name "InvokeProgID" -Value "AtomicTestProgID" -PropertyType String -Force | Out-Null
+      New-ItemProperty -Path $h -Name "InvokeVerb" -Value "open" -PropertyType String -Force | Out-Null
+      if (-not (Test-Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\StillImage\Registered Applications")) { New-Item -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\StillImage\Registered Applications" -Force | Out-Null }
+      New-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\StillImage\Registered Applications" -Name "#{handler_name}" -Value "#{handler_command}" -PropertyType String -Force | Out-Null
+    cleanup_command: |
+      Remove-Item -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\AutoplayHandlers\Handlers\#{handler_name}" -Recurse -Force -ErrorAction Ignore
+      Remove-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\StillImage\Registered Applications" -Name "#{handler_name}" -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
+- name: Third-Party Application Run Program Hook Registry Values (WinRAR and ICQ)
+  auto_generated_guid: 1b4cf960-ac05-5b29-83e8-0a01f1bb330f
+  description: |
+    Several third-party applications run a program named in a per-user registry value: WinRAR runs the antivirus command in `HKCU\Software\WinRAR\VirusScan\Name` after extraction, and ICQ starts the entries under `HKCU\Software\Mirabilis\ICQ\Agent\Apps\<name>`. Planting a value there gives user level code execution when the application is used.
+    The test writes both values (harmless command, never run, the applications do not need to be installed) and removes them in cleanup.
+    Exercises the Sigma rule "Third Party Application Run Program Hook Registry Value Modified".
+    References: https://www.hexacorn.com/blog/2012/07/23/beyond-good-ol-run-key/ and https://www.hexacorn.com/blog/2012/09/16/beyond-good-ol-run-key-part-2/
+  supported_platforms:
+  - windows
+  input_arguments:
+    hook_command:
+      description: Command stored in the hook values.
+      type: string
+      default: C:\Windows\System32\cmd.exe /c exit
+  executor:
+    command: |
+      if (-not (Test-Path "HKCU:\Software\WinRAR\VirusScan")) { New-Item -Path "HKCU:\Software\WinRAR\VirusScan" -Force | Out-Null }
+      New-ItemProperty -Path "HKCU:\Software\WinRAR\VirusScan" -Name "Name" -Value "#{hook_command}" -PropertyType String -Force | Out-Null
+      if (-not (Test-Path "HKCU:\Software\Mirabilis\ICQ\Agent\Apps\AtomicTest")) { New-Item -Path "HKCU:\Software\Mirabilis\ICQ\Agent\Apps\AtomicTest" -Force | Out-Null }
+      New-ItemProperty -Path "HKCU:\Software\Mirabilis\ICQ\Agent\Apps\AtomicTest" -Name "Path" -Value "#{hook_command}" -PropertyType String -Force | Out-Null
+    cleanup_command: |
+      Remove-ItemProperty -Path "HKCU:\Software\WinRAR\VirusScan" -Name "Name" -Force -ErrorAction Ignore
+      Remove-Item -Path "HKCU:\Software\Mirabilis\ICQ\Agent\Apps\AtomicTest" -Recurse -Force -ErrorAction Ignore
+      $k = Get-Item -Path "HKCU:\Software\WinRAR\VirusScan" -ErrorAction Ignore; if ($k -and $k.SubKeyCount -eq 0 -and $k.ValueCount -eq 0) { Remove-Item -Path $k.PSPath -Force -ErrorAction Ignore }
+      $k = Get-Item -Path "HKCU:\Software\WinRAR" -ErrorAction Ignore; if ($k -and $k.SubKeyCount -eq 0 -and $k.ValueCount -eq 0) { Remove-Item -Path $k.PSPath -Force -ErrorAction Ignore }
+      $k = Get-Item -Path "HKCU:\Software\Mirabilis\ICQ\Agent\Apps" -ErrorAction Ignore; if ($k -and $k.SubKeyCount -eq 0 -and $k.ValueCount -eq 0) { Remove-Item -Path $k.PSPath -Force -ErrorAction Ignore }
+      $k = Get-Item -Path "HKCU:\Software\Mirabilis\ICQ\Agent" -ErrorAction Ignore; if ($k -and $k.SubKeyCount -eq 0 -and $k.ValueCount -eq 0) { Remove-Item -Path $k.PSPath -Force -ErrorAction Ignore }
+      $k = Get-Item -Path "HKCU:\Software\Mirabilis\ICQ" -ErrorAction Ignore; if ($k -and $k.SubKeyCount -eq 0 -and $k.ValueCount -eq 0) { Remove-Item -Path $k.PSPath -Force -ErrorAction Ignore }
+      $k = Get-Item -Path "HKCU:\Software\Mirabilis" -ErrorAction Ignore; if ($k -and $k.SubKeyCount -eq 0 -and $k.ValueCount -eq 0) { Remove-Item -Path $k.PSPath -Force -ErrorAction Ignore }
+    name: powershell
+- name: Application Update and Download URL Registry Values Pointing to Local Executables
+  auto_generated_guid: 7fa08460-f8a9-55f3-b50e-7bb1a824509d
+  description: |
+    Some applications open or fetch the URL stored in values such as `UpdateURL` or `DownloadURL` under their `SOFTWARE\<vendor>\<app>` key. Pointing the value to a local executable or script (`file:` URL, drive path or UNC path) turns the update check into code execution.
+    The test writes an `UpdateURL` value with a `file:` URL to an `.exe` and a `DownloadURL` value with a drive path to a `.bat` file, in a made-up application key. The files do not exist. Cleanup removes the key.
+    Exercises the Sigma rule "Potential Persistence Via Application URL Registry Value Pointing To Local File".
+    References: https://www.hexacorn.com/blog/2026/01/03/beyond-good-ol-run-key-part-156/
+  supported_platforms:
+  - windows
+  input_arguments:
+    app_key:
+      description: Made-up application key under HKCU\Software.
+      type: string
+      default: AtomicTestApp
+    update_url:
+      description: Value written to UpdateURL.
+      type: string
+      default: file:///C:/Users/Public/atomic_update.exe
+    download_url:
+      description: Value written to DownloadURL.
+      type: string
+      default: C:\Users\Public\atomic_download.bat
+  executor:
+    command: |
+      if (-not (Test-Path "HKCU:\Software\#{app_key}\App")) { New-Item -Path "HKCU:\Software\#{app_key}\App" -Force | Out-Null }
+      New-ItemProperty -Path "HKCU:\Software\#{app_key}\App" -Name "UpdateURL" -Value "#{update_url}" -PropertyType String -Force | Out-Null
+      New-ItemProperty -Path "HKCU:\Software\#{app_key}\App" -Name "DownloadURL" -Value "#{download_url}" -PropertyType String -Force | Out-Null
+    cleanup_command: |
+      Remove-Item -Path "HKCU:\Software\#{app_key}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+- name: Rover OAClient Test Hook and CLSID Registry Modification
+  auto_generated_guid: 6f510288-1aac-575c-aff5-c6325aef8f3d
+  description: |
+    Writes the two registry locations used by the Rover Office test hooks: `HKLM\SOFTWARE\Microsoft\OASys\OAClient` and the per-user COM registration of the class `{16d12736-7a9e-4765-bec6-f301d679caaa}` (`InprocServer32`). Both point to a library path outside the system directories. The library does not exist.
+    Cleanup removes both keys.
+    Exercises the Sigma rule "Potential Persistence Via Rover Or OASys Test Hook Registry Keys".
+    References: https://www.hexacorn.com/blog/2014/05/21/beyond-good-ol-run-key-part-12/ and https://www.hexacorn.com/blog/2014/02/09/beyond-good-ol-run-key-part-7/
+  supported_platforms:
+  - windows
+  input_arguments:
+    hook_dll:
+      description: Library path written to the hook values, the file does not exist.
+      type: path
+      default: C:\Users\Public\AtomicOAClient.dll
+  executor:
+    command: |
+      if (-not (Test-Path "HKLM:\SOFTWARE\Microsoft\OASys\OAClient")) { New-Item -Path "HKLM:\SOFTWARE\Microsoft\OASys\OAClient" -Force | Out-Null }
+      New-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\OASys\OAClient" -Name "AtomicTest" -Value "#{hook_dll}" -PropertyType String -Force | Out-Null
+      New-Item -Path "HKCU:\Software\Classes\CLSID\{16d12736-7a9e-4765-bec6-f301d679caaa}\InprocServer32" -Value "#{hook_dll}" -Force | Out-Null
+    cleanup_command: |
+      Remove-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\OASys\OAClient" -Name "AtomicTest" -Force -ErrorAction Ignore
+      Remove-Item -Path "HKCU:\Software\Classes\CLSID\{16d12736-7a9e-4765-bec6-f301d679caaa}" -Recurse -Force -ErrorAction Ignore
+      $k = Get-Item -Path "HKLM:\SOFTWARE\Microsoft\OASys\OAClient" -ErrorAction Ignore; if ($k -and $k.SubKeyCount -eq 0 -and $k.ValueCount -eq 0) { Remove-Item -Path $k.PSPath -Force -ErrorAction Ignore }
+      $k = Get-Item -Path "HKLM:\SOFTWARE\Microsoft\OASys" -ErrorAction Ignore; if ($k -and $k.SubKeyCount -eq 0 -and $k.ValueCount -eq 0) { Remove-Item -Path $k.PSPath -Force -ErrorAction Ignore }
+    name: powershell
+    elevation_required: true
+- name: Default HTML Editor Shell Command Registration
+  auto_generated_guid: c82ae01e-7d59-5f25-b0e6-0ab79ec27720
+  description: |
+    Office and Internet Explorer launch the command registered under `HKCU\Software\Microsoft\Internet Explorer\Default HTML Editor\shell\<verb>\command` when a user chooses to edit an HTML page, a user-interaction persistence trigger.
+    The test registers a verb whose command is an executable in a world-writable directory (not under Program Files and not Notepad). The file does not exist and the command is never run. Cleanup removes the verb.
+    Exercises the Sigma rule "Potential Persistence Via Default HTML Editor Registry Keys".
+    References: https://www.hexacorn.com/blog/2021/02/06/beyond-good-ol-run-key-part-131/
+  supported_platforms:
+  - windows
+  input_arguments:
+    verb_name:
+      description: Name of the verb created under the Default HTML Editor shell key.
+      type: string
+      default: atomicedit
+    editor_command:
+      description: Command stored in the verb.
+      type: string
+      default: 'C:\Users\Public\AtomicEditor.exe "%1"'
+  executor:
+    command: |
+      New-Item -Path "HKCU:\Software\Microsoft\Internet Explorer\Default HTML Editor\shell\#{verb_name}\command" -Value '#{editor_command}' -Force | Out-Null
+    cleanup_command: |
+      Remove-Item -Path "HKCU:\Software\Microsoft\Internet Explorer\Default HTML Editor\shell\#{verb_name}" -Recurse -Force -ErrorAction Ignore
+      $k = Get-Item -Path "HKCU:\Software\Microsoft\Internet Explorer\Default HTML Editor\shell" -ErrorAction Ignore; if ($k -and $k.SubKeyCount -eq 0 -and $k.ValueCount -eq 0) { Remove-Item -Path $k.PSPath -Force -ErrorAction Ignore }
+      $k = Get-Item -Path "HKCU:\Software\Microsoft\Internet Explorer\Default HTML Editor" -ErrorAction Ignore; if ($k -and $k.SubKeyCount -eq 0 -and $k.ValueCount -eq 0) { Remove-Item -Path $k.PSPath -Force -ErrorAction Ignore }
+    name: powershell
+- name: RPC Extensions Registry Value
+  auto_generated_guid: d04baa54-fb10-53ec-8380-bb36a04f0704
+  description: |
+    The RPC runtime (rpcrt4.dll) reads library names from values under `HKLM\SOFTWARE\Microsoft\Rpc\Extensions` (for example `NdrOleExtensionDll`) and loads them into every process that uses RPC, which makes the key a DLL loading persistence location.
+    The test writes a value with a made-up name (the real extension values are not touched) that points to a file that does not exist, and removes it again after a short pause. Cleanup removes it again in case the test was interrupted.
+    Exercises the Sigma rule "Potential Persistence Via RPC Extensions Registry Key".
+    References: https://www.hexacorn.com/blog/2015/09/12/beyond-good-ol-run-key-part-32/
+  supported_platforms:
+  - windows
+  input_arguments:
+    extension_value:
+      description: Made-up value name written under the Extensions key.
+      type: string
+      default: AtomicTestExtensionDll
+    extension_dll:
+      description: Library path stored in the value, the file does not exist.
+      type: path
+      default: C:\Users\Public\AtomicRpcExtension.dll
+  executor:
+    command: |
+      if (-not (Test-Path "HKLM:\SOFTWARE\Microsoft\Rpc\Extensions")) { New-Item -Path "HKLM:\SOFTWARE\Microsoft\Rpc\Extensions" -Force | Out-Null }
+      New-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Rpc\Extensions" -Name "#{extension_value}" -Value "#{extension_dll}" -PropertyType String -Force | Out-Null
+      Start-Sleep -Seconds 2
+      Remove-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Rpc\Extensions" -Name "#{extension_value}" -Force
+    cleanup_command: |
+      Remove-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Rpc\Extensions" -Name "#{extension_value}" -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
+- name: CTF Text Input Processor Registration From an Uncommon Process
+  auto_generated_guid: 44b9e07b-5788-5668-b35e-c7410a7fe51e
+  description: |
+    The Collaborative Translation Framework (CTF) loads every Text Input Processor (TIP) COM server registered under `HKLM\SOFTWARE\Microsoft\CTF\TIP\{CLSID}` into each process that uses text input, which makes a TIP registration a DLL injection and persistence primitive. Legitimate TIPs are registered by installers (`msiexec.exe`, `regsvr32.exe` for the TIP DLL itself); script hosts do not write them.
+    The test writes a fake TIP language profile with PowerShell. The CLSIDs have no COM class behind them, so nothing is loaded. Cleanup removes the fake TIP key.
+    Exercises the Sigma rule "Potential Persistence Via Text Services Framework Input Processor Registration".
+    References: https://www.hexacorn.com/blog/2013/01/19/beyond-good-ol-run-key-part-3/ and https://www.praetorian.com/blog/leveraging-microsoft-text-services-framework-tsf-for-red-team-operations/
+  supported_platforms:
+  - windows
+  input_arguments:
+    tip_clsid:
+      description: Made-up TIP CLSID.
+      type: string
+      default: '{00000000-0000-0000-0000-000000000099}'
+    profile_guid:
+      description: Made-up language profile GUID.
+      type: string
+      default: '{00000000-0000-0000-0000-000000000098}'
+  executor:
+    command: |
+      $k = "HKLM:\SOFTWARE\Microsoft\CTF\TIP\#{tip_clsid}\LanguageProfile\0x00000000\#{profile_guid}"
+      if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
+      New-ItemProperty -Path $k -Name "Enable" -Value 1 -PropertyType DWord -Force | Out-Null
+    cleanup_command: |
+      Remove-Item -Path "HKLM:\SOFTWARE\Microsoft\CTF\TIP\#{tip_clsid}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
+- name: ThinApp TS_UPDATE Environment Variable
+  auto_generated_guid: 0dc6cc1f-f46c-53c0-9379-8b71f038f658
+  description: |
+    VMware ThinApp reads the `TS_UPDATE_*` environment variables (for example `TS_UPDATE_DLL`) to load an update library into a packaged application, which attackers abuse for DLL loading persistence. Applications set the variables in the user environment under `HKCU\Environment`.
+    The test writes a `TS_UPDATE_DLL` value that points to a file that does not exist; ThinApp does not need to be installed. Cleanup removes the value.
+    Exercises the Sigma rule "Potential Persistence Via ThinApp Update Environment Variables".
+    References: https://www.hexacorn.com/blog/2016/07/08/beyond-good-ol-run-key-part-41/
+  supported_platforms:
+  - windows
+  input_arguments:
+    update_dll:
+      description: Library path stored in TS_UPDATE_DLL, the file does not exist.
+      type: path
+      default: C:\Users\Public\AtomicThinApp.dll
+  executor:
+    command: |
+      New-ItemProperty -Path "HKCU:\Environment" -Name "TS_UPDATE_DLL" -Value "#{update_dll}" -PropertyType String -Force | Out-Null
+    cleanup_command: |
+      Remove-ItemProperty -Path "HKCU:\Environment" -Name "TS_UPDATE_DLL" -Force -ErrorAction Ignore
+    name: powershell
