@@ -51,3 +51,62 @@ atomic_tests:
       Remove-Item "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Startup\T1547.009.lnk" -ErrorAction Ignore
     name: powershell
     elevation_required: true
+- name: Shortcut In The Taskbar Pinned Folder And Jump List File Written By Uncommon Processes
+  auto_generated_guid: 64f348ec-6e53-4b80-9e17-57cf24731494
+  description: |
+    Writes a shortcut to `notepad.exe` into the `User Pinned\TaskBar` folder with PowerShell and a placeholder file named
+    like an `AutomaticDestinations` jump list with `cmd.exe`. Both locations are used to persist code that runs when
+    the user clicks a pinned item or opens its jump list. Cleanup removes both files.
+    Sigma rule: Taskbar Pinned Shortcut Or Jump List File Written By Uncommon Process.
+    References: https://www.hexacorn.com/blog/2014/03/02/beyond-good-ol-run-key-part-9/ and https://www.hexacorn.com/blog/2014/02/21/beyond-good-ol-run-key-part-8-2/
+  supported_platforms:
+  - windows
+  input_arguments:
+    pinned_lnk:
+      description: 'Shortcut written to the taskbar pinned folder.'
+      type: path
+      default: '$env:APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\AtomicTest.lnk'
+    jumplist_file:
+      description: 'Placeholder jump list file.'
+      type: path
+      default: '$env:APPDATA\Microsoft\Windows\Recent\AutomaticDestinations\atomicredteam000000.automaticDestinations-ms'
+  executor:
+    command: |
+      New-Item -ItemType Directory -Path (Split-Path "#{pinned_lnk}") -Force | Out-Null
+      $sc = (New-Object -ComObject WScript.Shell).CreateShortcut("#{pinned_lnk}")
+      $sc.TargetPath = "$env:SystemRoot\System32\notepad.exe"
+      $sc.Save()
+      Start-Process -FilePath cmd.exe -ArgumentList "/c echo Atomic Red Team test> `"#{jumplist_file}`"" -Wait -WindowStyle Hidden
+    cleanup_command: |
+      Remove-Item -Path "#{pinned_lnk}","#{jumplist_file}" -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: false
+- name: Shortcut Created On The Desktop By wscript.exe
+  auto_generated_guid: 7553bb5c-057f-48a4-835f-71a5a988bcde
+  description: |
+    Runs a VBScript with `wscript.exe` that creates a `.lnk` shortcut to `calc.exe` on the Desktop. Script hosts and Office
+    applications create shortcuts to plant persistence or lures. Cleanup removes the shortcut and the script.
+    Sigma rule: Shortcut Created On Desktop Or Start Menu By Script Host Or Office Application.
+    Reference: https://www.hexacorn.com/blog/2015/03/13/beyond-good-ol-run-key-part-29/
+  supported_platforms:
+  - windows
+  input_arguments:
+    work_dir:
+      description: 'Throwaway folder that holds the script.'
+      type: path
+      default: 'C:\Users\Public\AtomicRedTeam\LnkScript'
+  executor:
+    command: |
+      New-Item -ItemType Directory -Path "#{work_dir}" -Force | Out-Null
+      Set-Content -Path "#{work_dir}\atomic_shortcut.vbs" -Value @'
+      Set sh = CreateObject("WScript.Shell")
+      Set lnk = sh.CreateShortcut(sh.SpecialFolders("Desktop") & "\AtomicTest.lnk")
+      lnk.TargetPath = "C:\Windows\System32\calc.exe"
+      lnk.Save
+      '@
+      Start-Process -FilePath "$env:SystemRoot\System32\wscript.exe" -ArgumentList '//B //NoLogo "#{work_dir}\atomic_shortcut.vbs"' -Wait
+    cleanup_command: |
+      Remove-Item -Path ([Environment]::GetFolderPath('Desktop') + '\AtomicTest.lnk') -Force -ErrorAction Ignore
+      Remove-Item -Path "#{work_dir}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: false
