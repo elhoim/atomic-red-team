@@ -1,0 +1,707 @@
+attack_technique: T1574
+display_name: Hijack Execution Flow
+atomic_tests:
+- name: Wireless Docking Provider DLL Registration
+  auto_generated_guid: fd437252-5d32-47ab-a852-b58c36801013
+  description: |
+    Registers a throwaway value under `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\WirelessDocking\DockingProviderDLLs`.
+    The Device Association Framework docking provider enumerates the values of this key and loads each named library from
+    the system directory. The `DllPath` value points to a library that does not exist, so nothing is loaded. Cleanup restores
+    or removes every value and key the test created.
+    Sigma rule: Potential Persistence Via Wireless Docking Provider DLL Registration.
+    Reference: https://www.hexacorn.com/blog/2018/12/30/beyond-good-ol-run-key-part-99/
+  supported_platforms:
+  - windows
+  input_arguments:
+    provider_name:
+      description: 'Name of the throwaway provider subkey.'
+      type: string
+      default: 'AtomicTestProvider'
+    dll_path:
+      description: 'Value written to DllPath, a library that does not exist.'
+      type: path
+      default: 'C:\Users\Public\AtomicTestDock.dll'
+  executor:
+    command: |
+      $entries = @(
+        @{ Key = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\WirelessDocking\DockingProviderDLLs\#{provider_name}'; Name = 'DllPath'; Value = '#{dll_path}'; Type = 'String' }
+      )
+      function Get-MissingRoot($k) { $root = $null; $p = $k; while ($p -and -not (Test-Path -LiteralPath $p)) { $root = $p; $p = Split-Path -Path $p -Parent }; $root }
+      $backup = foreach ($e in $entries) {
+        $had = $false; $old = $null; $kind = 'String'
+        if (Test-Path -LiteralPath $e.Key) {
+          $item = Get-Item -LiteralPath $e.Key
+          if ($item.GetValueNames() -contains $e.Name) {
+            $had = $true
+            $kind = $item.GetValueKind($e.Name).ToString()
+            $old = $item.GetValue($e.Name, $null, 'DoNotExpandEnvironmentNames')
+          }
+        }
+        [pscustomobject]@{ Key = $e.Key; Name = $e.Name; CreatedRoot = (Get-MissingRoot $e.Key); HadValue = $had; OldKind = $kind; OldValue = $old }
+      }
+      $backup | Export-Clixml -Path "$env:TEMP\atomic_wirelessdocking.xml"
+      foreach ($e in $entries) {
+        if (-not (Test-Path -LiteralPath $e.Key)) { New-Item -Path $e.Key -Force | Out-Null }
+        New-ItemProperty -LiteralPath $e.Key -Name $e.Name -Value $e.Value -PropertyType $e.Type -Force | Out-Null
+      }
+    cleanup_command: |
+      $f = "$env:TEMP\atomic_wirelessdocking.xml"
+      if (Test-Path $f) {
+        foreach ($b in (Import-Clixml -Path $f)) {
+          if ($b.CreatedRoot) { Remove-Item -LiteralPath $b.CreatedRoot -Recurse -Force -ErrorAction Ignore }
+          elseif ($b.HadValue) { New-ItemProperty -LiteralPath $b.Key -Name $b.Name -Value $b.OldValue -PropertyType $b.OldKind -Force -ErrorAction Ignore | Out-Null }
+          else { Remove-ItemProperty -LiteralPath $b.Key -Name $b.Name -ErrorAction Ignore }
+        }
+        Remove-Item -Path $f -Force
+      }
+    name: powershell
+    elevation_required: true
+- name: PolicyManager PreCheckDLLPath and transportDllPath Registry Values
+  auto_generated_guid: c3d5f54c-deea-48c1-8f90-768a30706437
+  description: |
+    Writes the `PreCheckDLLPath` and `transportDllPath` values under a throwaway key in `HKLM\SOFTWARE\Microsoft\PolicyManager`,
+    pointing at a library outside System32. These values name libraries that the Windows policy manager can load. The library
+    does not exist and the key is not a real policy, so nothing is loaded. Cleanup removes the throwaway key.
+    Sigma rule: Potential Persistence Via PolicyManager DLL Path Registry Values.
+    Reference: https://www.hexacorn.com/blog/2019/01/05/beyond-good-ol-run-key-part-100/
+  supported_platforms:
+  - windows
+  input_arguments:
+    policy_key:
+      description: 'Name of the throwaway area key under PolicyManager.'
+      type: string
+      default: 'AtomicTestArea'
+    dll_path:
+      description: 'Library path written to both values, outside System32.'
+      type: path
+      default: 'C:\Users\Public\AtomicTestPolicy.dll'
+  executor:
+    command: |
+      $entries = @(
+        @{ Key = 'HKLM:\SOFTWARE\Microsoft\PolicyManager\#{policy_key}\AtomicTestPolicy'; Name = 'PreCheckDLLPath'; Value = '#{dll_path}'; Type = 'String' },
+        @{ Key = 'HKLM:\SOFTWARE\Microsoft\PolicyManager\#{policy_key}\AtomicTestPolicy'; Name = 'transportDllPath'; Value = '#{dll_path}'; Type = 'String' }
+      )
+      function Get-MissingRoot($k) { $root = $null; $p = $k; while ($p -and -not (Test-Path -LiteralPath $p)) { $root = $p; $p = Split-Path -Path $p -Parent }; $root }
+      $backup = foreach ($e in $entries) {
+        $had = $false; $old = $null; $kind = 'String'
+        if (Test-Path -LiteralPath $e.Key) {
+          $item = Get-Item -LiteralPath $e.Key
+          if ($item.GetValueNames() -contains $e.Name) {
+            $had = $true
+            $kind = $item.GetValueKind($e.Name).ToString()
+            $old = $item.GetValue($e.Name, $null, 'DoNotExpandEnvironmentNames')
+          }
+        }
+        [pscustomobject]@{ Key = $e.Key; Name = $e.Name; CreatedRoot = (Get-MissingRoot $e.Key); HadValue = $had; OldKind = $kind; OldValue = $old }
+      }
+      $backup | Export-Clixml -Path "$env:TEMP\atomic_policymanager.xml"
+      foreach ($e in $entries) {
+        if (-not (Test-Path -LiteralPath $e.Key)) { New-Item -Path $e.Key -Force | Out-Null }
+        New-ItemProperty -LiteralPath $e.Key -Name $e.Name -Value $e.Value -PropertyType $e.Type -Force | Out-Null
+      }
+    cleanup_command: |
+      $f = "$env:TEMP\atomic_policymanager.xml"
+      if (Test-Path $f) {
+        foreach ($b in (Import-Clixml -Path $f)) {
+          if ($b.CreatedRoot) { Remove-Item -LiteralPath $b.CreatedRoot -Recurse -Force -ErrorAction Ignore }
+          elseif ($b.HadValue) { New-ItemProperty -LiteralPath $b.Key -Name $b.Name -Value $b.OldValue -PropertyType $b.OldKind -Force -ErrorAction Ignore | Out-Null }
+          else { Remove-ItemProperty -LiteralPath $b.Key -Name $b.Name -ErrorAction Ignore }
+        }
+        Remove-Item -Path $f -Force
+      }
+    name: powershell
+    elevation_required: true
+- name: WOW64 Per-Process CPU Emulation DLL Registration
+  auto_generated_guid: 9c2fc833-f6f6-4bc4-a638-a245fdd49f7c
+  description: |
+    Adds per-process values under `HKLM\SOFTWARE\Microsoft\Wow64\x86` and `HKLM\SOFTWARE\Microsoft\Wow64\amd64`. A value named
+    after an executable makes WOW64 load the given library as the CPU emulation layer of that program instead of the default
+    one. The value name is a program name that does not exist on the system, so no real process is affected, and the library
+    does not exist. Cleanup removes the values and any key the test created.
+    Sigma rule: Suspicious WOW64 Per-Process CPU Emulation DLL Registration.
+    References: https://www.hexacorn.com/blog/2019/07/11/beyond-good-ol-run-key-part-108-2/ and https://wbenny.github.io/2018/11/04/wow64-internals.html
+  supported_platforms:
+  - windows
+  input_arguments:
+    process_name:
+      description: 'Executable name used as the per-process value name; no such program exists.'
+      type: string
+      default: 'AtomicTestWow64.exe'
+    dll_path:
+      description: 'Non-default library path written as the value data.'
+      type: path
+      default: 'C:\Users\Public\AtomicTestWow64.dll'
+  executor:
+    command: |
+      $entries = @(
+        @{ Key = 'HKLM:\SOFTWARE\Microsoft\Wow64\x86'; Name = '#{process_name}'; Value = '#{dll_path}'; Type = 'String' },
+        @{ Key = 'HKLM:\SOFTWARE\Microsoft\Wow64\amd64'; Name = '#{process_name}'; Value = '#{dll_path}'; Type = 'String' }
+      )
+      function Get-MissingRoot($k) { $root = $null; $p = $k; while ($p -and -not (Test-Path -LiteralPath $p)) { $root = $p; $p = Split-Path -Path $p -Parent }; $root }
+      $backup = foreach ($e in $entries) {
+        $had = $false; $old = $null; $kind = 'String'
+        if (Test-Path -LiteralPath $e.Key) {
+          $item = Get-Item -LiteralPath $e.Key
+          if ($item.GetValueNames() -contains $e.Name) {
+            $had = $true
+            $kind = $item.GetValueKind($e.Name).ToString()
+            $old = $item.GetValue($e.Name, $null, 'DoNotExpandEnvironmentNames')
+          }
+        }
+        [pscustomobject]@{ Key = $e.Key; Name = $e.Name; CreatedRoot = (Get-MissingRoot $e.Key); HadValue = $had; OldKind = $kind; OldValue = $old }
+      }
+      $backup | Export-Clixml -Path "$env:TEMP\atomic_wow64.xml"
+      foreach ($e in $entries) {
+        if (-not (Test-Path -LiteralPath $e.Key)) { New-Item -Path $e.Key -Force | Out-Null }
+        New-ItemProperty -LiteralPath $e.Key -Name $e.Name -Value $e.Value -PropertyType $e.Type -Force | Out-Null
+      }
+    cleanup_command: |
+      $f = "$env:TEMP\atomic_wow64.xml"
+      if (Test-Path $f) {
+        foreach ($b in (Import-Clixml -Path $f)) {
+          if ($b.CreatedRoot) { Remove-Item -LiteralPath $b.CreatedRoot -Recurse -Force -ErrorAction Ignore }
+          elseif ($b.HadValue) { New-ItemProperty -LiteralPath $b.Key -Name $b.Name -Value $b.OldValue -PropertyType $b.OldKind -Force -ErrorAction Ignore | Out-Null }
+          else { Remove-ItemProperty -LiteralPath $b.Key -Name $b.Name -ErrorAction Ignore }
+        }
+        Remove-Item -Path $f -Force
+      }
+    name: powershell
+    elevation_required: true
+- name: WSMAN NitsInjector Registry Value
+  auto_generated_guid: 951cf45f-d424-4e83-b92a-3584a9a07554
+  description: |
+    Sets the `NitsInjector` value under `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\WSMAN`. The value is a fault injection
+    test hook of the Windows management stack that `DscCore.dll`, used by the Desired State Configuration providers, reads to
+    load the library it names. The value points to a library that does not exist. Cleanup restores or removes the value.
+    Sigma rule: Potential Persistence Via WSMAN NitsInjector Registry Value.
+    Reference: https://www.hexacorn.com/blog/2018/10/09/beyond-good-ol-run-key-part-90/
+  supported_platforms:
+  - windows
+  input_arguments:
+    dll_path:
+      description: 'Value written to NitsInjector, a library that does not exist.'
+      type: path
+      default: 'C:\Users\Public\AtomicTestNits.dll'
+  executor:
+    command: |
+      $entries = @(
+        @{ Key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WSMAN'; Name = 'NitsInjector'; Value = '#{dll_path}'; Type = 'String' }
+      )
+      function Get-MissingRoot($k) { $root = $null; $p = $k; while ($p -and -not (Test-Path -LiteralPath $p)) { $root = $p; $p = Split-Path -Path $p -Parent }; $root }
+      $backup = foreach ($e in $entries) {
+        $had = $false; $old = $null; $kind = 'String'
+        if (Test-Path -LiteralPath $e.Key) {
+          $item = Get-Item -LiteralPath $e.Key
+          if ($item.GetValueNames() -contains $e.Name) {
+            $had = $true
+            $kind = $item.GetValueKind($e.Name).ToString()
+            $old = $item.GetValue($e.Name, $null, 'DoNotExpandEnvironmentNames')
+          }
+        }
+        [pscustomobject]@{ Key = $e.Key; Name = $e.Name; CreatedRoot = (Get-MissingRoot $e.Key); HadValue = $had; OldKind = $kind; OldValue = $old }
+      }
+      $backup | Export-Clixml -Path "$env:TEMP\atomic_wsman_nits.xml"
+      foreach ($e in $entries) {
+        if (-not (Test-Path -LiteralPath $e.Key)) { New-Item -Path $e.Key -Force | Out-Null }
+        New-ItemProperty -LiteralPath $e.Key -Name $e.Name -Value $e.Value -PropertyType $e.Type -Force | Out-Null
+      }
+    cleanup_command: |
+      $f = "$env:TEMP\atomic_wsman_nits.xml"
+      if (Test-Path $f) {
+        foreach ($b in (Import-Clixml -Path $f)) {
+          if ($b.CreatedRoot) { Remove-Item -LiteralPath $b.CreatedRoot -Recurse -Force -ErrorAction Ignore }
+          elseif ($b.HadValue) { New-ItemProperty -LiteralPath $b.Key -Name $b.Name -Value $b.OldValue -PropertyType $b.OldKind -Force -ErrorAction Ignore | Out-Null }
+          else { Remove-ItemProperty -LiteralPath $b.Key -Name $b.Name -ErrorAction Ignore }
+        }
+        Remove-Item -Path $f -Force
+      }
+    name: powershell
+    elevation_required: true
+- name: PushRouter Test TestDllPath2 Registry Value
+  auto_generated_guid: 2341d613-25bf-4242-acf1-f162e4a44266
+  description: |
+    Sets the `TestDllPath2` value under `HKLM\SOFTWARE\Microsoft\PushRouter\Test`. This test hook names a library that
+    `dmcfghost.exe`, the host of the push router client for OMA client provisioning, loads when it starts. The value points to
+    a library that does not exist and `dmcfghost.exe` is not started. Cleanup restores or removes the value and any key the
+    test created.
+    Sigma rule: Potential Persistence Via PushRouter TestDllPath2 Registry Value.
+    Reference: https://www.hexacorn.com/blog/2018/10/10/beyond-good-ol-run-key-part-91/
+  supported_platforms:
+  - windows
+  input_arguments:
+    dll_path:
+      description: 'Value written to TestDllPath2, a library that does not exist.'
+      type: path
+      default: 'C:\Users\Public\AtomicTestPush.dll'
+  executor:
+    command: |
+      $entries = @(
+        @{ Key = 'HKLM:\SOFTWARE\Microsoft\PushRouter\Test'; Name = 'TestDllPath2'; Value = '#{dll_path}'; Type = 'String' }
+      )
+      function Get-MissingRoot($k) { $root = $null; $p = $k; while ($p -and -not (Test-Path -LiteralPath $p)) { $root = $p; $p = Split-Path -Path $p -Parent }; $root }
+      $backup = foreach ($e in $entries) {
+        $had = $false; $old = $null; $kind = 'String'
+        if (Test-Path -LiteralPath $e.Key) {
+          $item = Get-Item -LiteralPath $e.Key
+          if ($item.GetValueNames() -contains $e.Name) {
+            $had = $true
+            $kind = $item.GetValueKind($e.Name).ToString()
+            $old = $item.GetValue($e.Name, $null, 'DoNotExpandEnvironmentNames')
+          }
+        }
+        [pscustomobject]@{ Key = $e.Key; Name = $e.Name; CreatedRoot = (Get-MissingRoot $e.Key); HadValue = $had; OldKind = $kind; OldValue = $old }
+      }
+      $backup | Export-Clixml -Path "$env:TEMP\atomic_pushrouter.xml"
+      foreach ($e in $entries) {
+        if (-not (Test-Path -LiteralPath $e.Key)) { New-Item -Path $e.Key -Force | Out-Null }
+        New-ItemProperty -LiteralPath $e.Key -Name $e.Name -Value $e.Value -PropertyType $e.Type -Force | Out-Null
+      }
+    cleanup_command: |
+      $f = "$env:TEMP\atomic_pushrouter.xml"
+      if (Test-Path $f) {
+        foreach ($b in (Import-Clixml -Path $f)) {
+          if ($b.CreatedRoot) { Remove-Item -LiteralPath $b.CreatedRoot -Recurse -Force -ErrorAction Ignore }
+          elseif ($b.HadValue) { New-ItemProperty -LiteralPath $b.Key -Name $b.Name -Value $b.OldValue -PropertyType $b.OldKind -Force -ErrorAction Ignore | Out-Null }
+          else { Remove-ItemProperty -LiteralPath $b.Key -Name $b.Name -ErrorAction Ignore }
+        }
+        Remove-Item -Path $f -Force
+      }
+    name: powershell
+    elevation_required: true
+- name: Qt Configuration File Created By cmd and PowerShell
+  auto_generated_guid: 53b24306-a219-4c2f-9fdf-c647a0531cb7
+  description: |
+    Creates a `qt.conf` file with `cmd.exe` and then with PowerShell in a throwaway directory. A `qt.conf` placed next to a
+    Qt application can redirect its plugin path to attacker-controlled libraries. The file only contains a harmless
+    `[Paths]` section and sits next to no Qt application. Cleanup removes the directory.
+    Sigma rule: Qt Configuration File Created By Shell Or Script Interpreter.
+    Reference: https://www.hexacorn.com/blog/2020/08/16/beyond-good-ol-run-key-part-126/
+  supported_platforms:
+  - windows
+  input_arguments:
+    qt_dir:
+      description: 'Throwaway directory that receives qt.conf.'
+      type: path
+      default: 'C:\Users\Public\AtomicRedTeam\QtConf'
+  executor:
+    command: |
+      New-Item -ItemType Directory -Path "#{qt_dir}" -Force | Out-Null
+      cmd.exe /c "echo [Paths]> #{qt_dir}\qt.conf"
+      Remove-Item -Path "#{qt_dir}\qt.conf" -Force
+      Set-Content -Path "#{qt_dir}\qt.conf" -Value "[Paths]"
+    cleanup_command: |
+      Remove-Item -Path "#{qt_dir}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: false
+- name: Qt Plugin Path Environment Variables Set Persistently
+  auto_generated_guid: 50a6d546-1639-46b7-ad08-e9e7ad3116f6
+  description: |
+    Sets the persistent user environment variables `QT_PLUGIN_PATH` and `QT_QPA_PLATFORM_PLUGIN_PATH` under `HKCU\Environment`.
+    Qt applications load plugins from these directories, so a user-writable path hijacks every Qt application the user
+    starts. The directory is empty and does not contain any plugin. Cleanup restores the previous values or removes the new ones.
+    Sigma rule: Qt Plugin Path Environment Variable Set Persistently.
+    Reference: https://www.hexacorn.com/blog/2020/08/16/beyond-good-ol-run-key-part-126/
+  supported_platforms:
+  - windows
+  input_arguments:
+    plugin_dir:
+      description: 'Directory written to both environment variables.'
+      type: path
+      default: 'C:\Users\Public\AtomicRedTeam\qt'
+  executor:
+    command: |
+      $entries = @(
+        @{ Key = 'HKCU:\Environment'; Name = 'QT_PLUGIN_PATH'; Value = '#{plugin_dir}'; Type = 'String' },
+        @{ Key = 'HKCU:\Environment'; Name = 'QT_QPA_PLATFORM_PLUGIN_PATH'; Value = '#{plugin_dir}'; Type = 'String' }
+      )
+      function Get-MissingRoot($k) { $root = $null; $p = $k; while ($p -and -not (Test-Path -LiteralPath $p)) { $root = $p; $p = Split-Path -Path $p -Parent }; $root }
+      $backup = foreach ($e in $entries) {
+        $had = $false; $old = $null; $kind = 'String'
+        if (Test-Path -LiteralPath $e.Key) {
+          $item = Get-Item -LiteralPath $e.Key
+          if ($item.GetValueNames() -contains $e.Name) {
+            $had = $true
+            $kind = $item.GetValueKind($e.Name).ToString()
+            $old = $item.GetValue($e.Name, $null, 'DoNotExpandEnvironmentNames')
+          }
+        }
+        [pscustomobject]@{ Key = $e.Key; Name = $e.Name; CreatedRoot = (Get-MissingRoot $e.Key); HadValue = $had; OldKind = $kind; OldValue = $old }
+      }
+      $backup | Export-Clixml -Path "$env:TEMP\atomic_qt_env.xml"
+      foreach ($e in $entries) {
+        if (-not (Test-Path -LiteralPath $e.Key)) { New-Item -Path $e.Key -Force | Out-Null }
+        New-ItemProperty -LiteralPath $e.Key -Name $e.Name -Value $e.Value -PropertyType $e.Type -Force | Out-Null
+      }
+    cleanup_command: |
+      $f = "$env:TEMP\atomic_qt_env.xml"
+      if (Test-Path $f) {
+        foreach ($b in (Import-Clixml -Path $f)) {
+          if ($b.CreatedRoot) { Remove-Item -LiteralPath $b.CreatedRoot -Recurse -Force -ErrorAction Ignore }
+          elseif ($b.HadValue) { New-ItemProperty -LiteralPath $b.Key -Name $b.Name -Value $b.OldValue -PropertyType $b.OldKind -Force -ErrorAction Ignore | Out-Null }
+          else { Remove-ItemProperty -LiteralPath $b.Key -Name $b.Name -ErrorAction Ignore }
+        }
+        Remove-Item -Path $f -Force
+      }
+    name: powershell
+    elevation_required: false
+- name: Application-Specific DLL Path Registry Values (Office, AirDrop, Xerox, Cougar, Ghostscript, GOG)
+  auto_generated_guid: 46a43122-703a-47cd-882d-9c1125147eca
+  description: |
+    Writes the registry values that several applications read to load an extra library: the Office `WwlibtDll` and `PPCoreTDLL` flags (set to 1 so that Word and PowerPoint load `wwlibt.dll` and `ppcoret.dll`),
+    `AirDrop\DllName`, `SEMgr\Wallet\DllName`, Xerox `XDebug\DebugDll`, Cougar `Dll\String`, Ghostscript `GS_DLL`
+    and GOG `GOGGAMEDLL`. Every value sits under a version or product key that does not match an installed application
+    (Office 99.0, Ghostscript 99.99, a test GOG game), and the library does not exist. Cleanup restores or removes every
+    value and key the test created.
+    Sigma rule: Potential Persistence Via Application DLL Path Registry Value.
+    References: https://www.hexacorn.com/blog/2018/12/21/beyond-good-ol-run-key-part-96/ and https://www.hexacorn.com/blog/2019/09/13/beyond-good-ol-run-key-part-115/
+  supported_platforms:
+  - windows
+  input_arguments:
+    dll_path:
+      description: 'Library path written to the string values, a library that does not exist.'
+      type: path
+      default: 'C:\Users\Public\AtomicTestApp.dll'
+  executor:
+    command: |
+      $entries = @(
+        @{ Key = 'HKLM:\SOFTWARE\Microsoft\Office\99.0\Word'; Name = 'WwlibtDll'; Value = '1'; Type = 'DWord' },
+        @{ Key = 'HKLM:\SOFTWARE\Microsoft\Office\99.0\PowerPoint'; Name = 'PPCoreTDLL'; Value = '1'; Type = 'DWord' },
+        @{ Key = 'HKLM:\SOFTWARE\Microsoft\AirDrop'; Name = 'DllName'; Value = '#{dll_path}'; Type = 'String' },
+        @{ Key = 'HKLM:\SOFTWARE\Microsoft\SEMgr\Wallet'; Name = 'DllName'; Value = '#{dll_path}'; Type = 'String' },
+        @{ Key = 'HKLM:\SOFTWARE\Xerox\CentreWare\Infrastructure\XDebug'; Name = 'DebugDll'; Value = '#{dll_path}'; Type = 'String' },
+        @{ Key = 'HKLM:\SOFTWARE\Cougar\GamingDevice\AtomicTest\Dll'; Name = 'String'; Value = '#{dll_path}'; Type = 'String' },
+        @{ Key = 'HKLM:\SOFTWARE\GPL Ghostscript\99.99'; Name = 'GS_DLL'; Value = '#{dll_path}'; Type = 'String' },
+        @{ Key = 'HKLM:\SOFTWARE\GOG.com\Games\AtomicTest'; Name = 'GOGGAMEDLL'; Value = '#{dll_path}'; Type = 'String' }
+      )
+      function Get-MissingRoot($k) { $root = $null; $p = $k; while ($p -and -not (Test-Path -LiteralPath $p)) { $root = $p; $p = Split-Path -Path $p -Parent }; $root }
+      $backup = foreach ($e in $entries) {
+        $had = $false; $old = $null; $kind = 'String'
+        if (Test-Path -LiteralPath $e.Key) {
+          $item = Get-Item -LiteralPath $e.Key
+          if ($item.GetValueNames() -contains $e.Name) {
+            $had = $true
+            $kind = $item.GetValueKind($e.Name).ToString()
+            $old = $item.GetValue($e.Name, $null, 'DoNotExpandEnvironmentNames')
+          }
+        }
+        [pscustomobject]@{ Key = $e.Key; Name = $e.Name; CreatedRoot = (Get-MissingRoot $e.Key); HadValue = $had; OldKind = $kind; OldValue = $old }
+      }
+      $backup | Export-Clixml -Path "$env:TEMP\atomic_app_dll_paths.xml"
+      foreach ($e in $entries) {
+        if (-not (Test-Path -LiteralPath $e.Key)) { New-Item -Path $e.Key -Force | Out-Null }
+        New-ItemProperty -LiteralPath $e.Key -Name $e.Name -Value $e.Value -PropertyType $e.Type -Force | Out-Null
+      }
+    cleanup_command: |
+      $f = "$env:TEMP\atomic_app_dll_paths.xml"
+      if (Test-Path $f) {
+        foreach ($b in (Import-Clixml -Path $f)) {
+          if ($b.CreatedRoot) { Remove-Item -LiteralPath $b.CreatedRoot -Recurse -Force -ErrorAction Ignore }
+          elseif ($b.HadValue) { New-ItemProperty -LiteralPath $b.Key -Name $b.Name -Value $b.OldValue -PropertyType $b.OldKind -Force -ErrorAction Ignore | Out-Null }
+          else { Remove-ItemProperty -LiteralPath $b.Key -Name $b.Name -ErrorAction Ignore }
+        }
+        Remove-Item -Path $f -Force
+      }
+    name: powershell
+    elevation_required: true
+- name: DbgHelp Auxiliary DLL and Sysinternals DbgHelpPath Registry Values
+  auto_generated_guid: 02f4ba75-dfda-4a9d-ab36-71a11d5d3e7f
+  description: |
+    Registers a library under `MiniDumpAuxiliaryDlls` and `KnownManagedDebuggingDlls` (loaded by dbghelp when a dump is
+    written or a managed debugging library is checked) and sets a `DbgHelpPath` value under a throwaway Sysinternals tool key
+    in `HKCU` that points to a `dbghelp.dll` in a user-writable folder. The libraries do not exist and the value names match no
+    real module. Cleanup removes the values and any key the test created.
+    Sigma rule: Potential Persistence Via Dbghelp Auxiliary DLL Registry Values.
+    References: https://www.hexacorn.com/blog/2019/08/26/beyond-good-ol-run-key-part-113/ and https://www.hexacorn.com/blog/2014/12/04/beyond-good-ol-run-key-part-19/
+  supported_platforms:
+  - windows
+  input_arguments:
+    dll_path:
+      description: 'Library path used as data (MiniDumpAuxiliaryDlls, DbgHelpPath) and as value name (KnownManagedDebuggingDlls).'
+      type: path
+      default: 'C:\Users\Public\AtomicTestDbg.dll'
+  executor:
+    command: |
+      $entries = @(
+        @{ Key = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\MiniDumpAuxiliaryDlls'; Name = 'C:\Windows\System32\AtomicTestDump.exe'; Value = '#{dll_path}'; Type = 'String' },
+        @{ Key = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\KnownManagedDebuggingDlls'; Name = '#{dll_path}'; Value = '0'; Type = 'DWord' },
+        @{ Key = 'HKCU:\Software\Sysinternals\AtomicTestTool'; Name = 'DbgHelpPath'; Value = '#{dll_path}'; Type = 'String' }
+      )
+      function Get-MissingRoot($k) { $root = $null; $p = $k; while ($p -and -not (Test-Path -LiteralPath $p)) { $root = $p; $p = Split-Path -Path $p -Parent }; $root }
+      $backup = foreach ($e in $entries) {
+        $had = $false; $old = $null; $kind = 'String'
+        if (Test-Path -LiteralPath $e.Key) {
+          $item = Get-Item -LiteralPath $e.Key
+          if ($item.GetValueNames() -contains $e.Name) {
+            $had = $true
+            $kind = $item.GetValueKind($e.Name).ToString()
+            $old = $item.GetValue($e.Name, $null, 'DoNotExpandEnvironmentNames')
+          }
+        }
+        [pscustomobject]@{ Key = $e.Key; Name = $e.Name; CreatedRoot = (Get-MissingRoot $e.Key); HadValue = $had; OldKind = $kind; OldValue = $old }
+      }
+      $backup | Export-Clixml -Path "$env:TEMP\atomic_dbghelp.xml"
+      foreach ($e in $entries) {
+        if (-not (Test-Path -LiteralPath $e.Key)) { New-Item -Path $e.Key -Force | Out-Null }
+        New-ItemProperty -LiteralPath $e.Key -Name $e.Name -Value $e.Value -PropertyType $e.Type -Force | Out-Null
+      }
+    cleanup_command: |
+      $f = "$env:TEMP\atomic_dbghelp.xml"
+      if (Test-Path $f) {
+        foreach ($b in (Import-Clixml -Path $f)) {
+          if ($b.CreatedRoot) { Remove-Item -LiteralPath $b.CreatedRoot -Recurse -Force -ErrorAction Ignore }
+          elseif ($b.HadValue) { New-ItemProperty -LiteralPath $b.Key -Name $b.Name -Value $b.OldValue -PropertyType $b.OldKind -Force -ErrorAction Ignore | Out-Null }
+          else { Remove-ItemProperty -LiteralPath $b.Key -Name $b.Name -ErrorAction Ignore }
+        }
+        Remove-Item -Path $f -Force
+      }
+    name: powershell
+    elevation_required: true
+- name: Java JavaHome Registry Value Set To A Suspicious Location
+  auto_generated_guid: a839b1b9-1064-466c-a1a2-860753b63b8a
+  description: |
+    Writes `JavaHome` under a throwaway Java version key (`JavaSoft\JRE\99.9` and `JavaSoft\Java Runtime Environment\99.9`),
+    once with a user-writable folder and once with a UNC path. Java launchers read this value to find the runtime, so a
+    user-writable or remote location lets an attacker supply the runtime libraries. Version 99.9 does not exist and the
+    locations do not exist, so no application is affected. Cleanup removes the throwaway keys.
+    Sigma rule: Potential Java Runtime Hijack Via JavaHome Registry Value.
+    References: https://www.hexacorn.com/blog/2021/03/05/beyond-good-ol-run-key-part-133/ and https://www.hexacorn.com/blog/2019/08/16/beyond-good-ol-run-key-part-112/
+  supported_platforms:
+  - windows
+  input_arguments:
+    local_path:
+      description: 'User-writable runtime folder written to JavaHome.'
+      type: path
+      default: 'C:\Users\Public\AtomicTestJre'
+    unc_path:
+      description: 'UNC runtime location written to JavaHome; nothing connects to it.'
+      type: path
+      default: '\\localhost\atomic\jre'
+  executor:
+    command: |
+      $entries = @(
+        @{ Key = 'HKLM:\SOFTWARE\JavaSoft\JRE\99.9'; Name = 'JavaHome'; Value = '#{local_path}'; Type = 'String' },
+        @{ Key = 'HKLM:\SOFTWARE\JavaSoft\Java Runtime Environment\99.9'; Name = 'JavaHome'; Value = '#{unc_path}'; Type = 'String' }
+      )
+      function Get-MissingRoot($k) { $root = $null; $p = $k; while ($p -and -not (Test-Path -LiteralPath $p)) { $root = $p; $p = Split-Path -Path $p -Parent }; $root }
+      $backup = foreach ($e in $entries) {
+        $had = $false; $old = $null; $kind = 'String'
+        if (Test-Path -LiteralPath $e.Key) {
+          $item = Get-Item -LiteralPath $e.Key
+          if ($item.GetValueNames() -contains $e.Name) {
+            $had = $true
+            $kind = $item.GetValueKind($e.Name).ToString()
+            $old = $item.GetValue($e.Name, $null, 'DoNotExpandEnvironmentNames')
+          }
+        }
+        [pscustomobject]@{ Key = $e.Key; Name = $e.Name; CreatedRoot = (Get-MissingRoot $e.Key); HadValue = $had; OldKind = $kind; OldValue = $old }
+      }
+      $backup | Export-Clixml -Path "$env:TEMP\atomic_javahome.xml"
+      foreach ($e in $entries) {
+        if (-not (Test-Path -LiteralPath $e.Key)) { New-Item -Path $e.Key -Force | Out-Null }
+        New-ItemProperty -LiteralPath $e.Key -Name $e.Name -Value $e.Value -PropertyType $e.Type -Force | Out-Null
+      }
+    cleanup_command: |
+      $f = "$env:TEMP\atomic_javahome.xml"
+      if (Test-Path $f) {
+        foreach ($b in (Import-Clixml -Path $f)) {
+          if ($b.CreatedRoot) { Remove-Item -LiteralPath $b.CreatedRoot -Recurse -Force -ErrorAction Ignore }
+          elseif ($b.HadValue) { New-ItemProperty -LiteralPath $b.Key -Name $b.Name -Value $b.OldValue -PropertyType $b.OldKind -Force -ErrorAction Ignore | Out-Null }
+          else { Remove-ItemProperty -LiteralPath $b.Key -Name $b.Name -ErrorAction Ignore }
+        }
+        Remove-Item -Path $f -Force
+      }
+    name: powershell
+    elevation_required: true
+- name: BidInterface Loader Path Registry Value
+  auto_generated_guid: 13101e7b-8356-431d-86e5-3f845fedac96
+  description: |
+    Sets the `:Path` value under `HKLM\SOFTWARE\Microsoft\BidInterface\Loader` and its `WOW6432Node` twin. .NET data providers
+    load the library named by this value to trace their activity. The test points it to a library that does not exist.
+    The value is not present by default, but the test saves any existing value (normally `AdoNetDiag.dll` or `MSDADIAG.DLL`
+    when tracing is enabled) and restores it, with its original type, during cleanup.
+    Sigma rule: Potential Persistence Via BidInterface Loader Path Registry Value.
+    References: https://www.hexacorn.com/blog/2019/07/13/beyond-good-ol-run-key-part-111/ and https://www.hexacorn.com/blog/2020/10/17/beyond-good-ol-run-key-part-129/
+  supported_platforms:
+  - windows
+  input_arguments:
+    dll_path:
+      description: 'Value written to :Path, a library that does not exist.'
+      type: path
+      default: 'C:\Users\Public\AtomicTestBid.dll'
+  executor:
+    command: |
+      $entries = @(
+        @{ Key = 'HKLM:\SOFTWARE\Microsoft\BidInterface\Loader'; Name = ':Path'; Value = '#{dll_path}'; Type = 'String' },
+        @{ Key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\BidInterface\Loader'; Name = ':Path'; Value = '#{dll_path}'; Type = 'String' }
+      )
+      function Get-MissingRoot($k) { $root = $null; $p = $k; while ($p -and -not (Test-Path -LiteralPath $p)) { $root = $p; $p = Split-Path -Path $p -Parent }; $root }
+      $backup = foreach ($e in $entries) {
+        $had = $false; $old = $null; $kind = 'String'
+        if (Test-Path -LiteralPath $e.Key) {
+          $item = Get-Item -LiteralPath $e.Key
+          if ($item.GetValueNames() -contains $e.Name) {
+            $had = $true
+            $kind = $item.GetValueKind($e.Name).ToString()
+            $old = $item.GetValue($e.Name, $null, 'DoNotExpandEnvironmentNames')
+          }
+        }
+        [pscustomobject]@{ Key = $e.Key; Name = $e.Name; CreatedRoot = (Get-MissingRoot $e.Key); HadValue = $had; OldKind = $kind; OldValue = $old }
+      }
+      $backup | Export-Clixml -Path "$env:TEMP\atomic_bidinterface.xml"
+      foreach ($e in $entries) {
+        if (-not (Test-Path -LiteralPath $e.Key)) { New-Item -Path $e.Key -Force | Out-Null }
+        New-ItemProperty -LiteralPath $e.Key -Name $e.Name -Value $e.Value -PropertyType $e.Type -Force | Out-Null
+      }
+    cleanup_command: |
+      $f = "$env:TEMP\atomic_bidinterface.xml"
+      if (Test-Path $f) {
+        foreach ($b in (Import-Clixml -Path $f)) {
+          if ($b.CreatedRoot) { Remove-Item -LiteralPath $b.CreatedRoot -Recurse -Force -ErrorAction Ignore }
+          elseif ($b.HadValue) { New-ItemProperty -LiteralPath $b.Key -Name $b.Name -Value $b.OldValue -PropertyType $b.OldKind -Force -ErrorAction Ignore | Out-Null }
+          else { Remove-ItemProperty -LiteralPath $b.Key -Name $b.Name -ErrorAction Ignore }
+        }
+        Remove-Item -Path $f -Force
+      }
+    name: powershell
+    elevation_required: true
+- name: Windows Internal DLL Load Hooks Registry Values (DiagTrack, Group Policy, PeerDist, LUI, MSDTC)
+  auto_generated_guid: cf99342f-f37f-41f2-9926-c3458389054f
+  description: |
+    Writes registry values that Windows components read to load an extra library: DiagTrack `TestHooks` aggregators,
+    Group Policy `Test\AdmParseLibrary`, `PeerDist\Extension\PeerdistDllName`, an entry under `Internet Settings\LUI`
+    and an `MSDTC\XADLL` value. Every library path points to a library that does not exist. `PeerdistDllName` normally
+    holds `peerdist.dll` and is restored during cleanup; the other values and the keys created for them are removed.
+    The `mpssvc` `GPExtensionDLL` hook also covered by the rule is left out because `mpssvc` is the Windows Firewall service.
+    Sigma rule: Potential Persistence Via Windows Internal DLL Load Hook Registry Values.
+    References: https://www.hexacorn.com/blog/2022/01/22/beyond-good-ol-run-key-part-137/ and https://www.hexacorn.com/blog/2025/07/05/beyond-good-ol-run-key-part-147/
+  supported_platforms:
+  - windows
+  input_arguments:
+    dll_path:
+      description: 'Library path written to the hook values, a library that does not exist.'
+      type: path
+      default: 'C:\Users\Public\AtomicTestHook.dll'
+  executor:
+    command: |
+      $entries = @(
+        @{ Key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Diagnostics\DiagTrack\TestHooks'; Name = 'TestAggregatorDll'; Value = '#{dll_path}'; Type = 'String' },
+        @{ Key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Diagnostics\DiagTrack\TestHooks'; Name = 'TestUndockedAggregatorDll'; Value = '#{dll_path}'; Type = 'String' },
+        @{ Key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\Test'; Name = 'AdmParseLibrary'; Value = '#{dll_path}'; Type = 'String' },
+        @{ Key = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\PeerDist\Extension'; Name = 'PeerdistDllName'; Value = '#{dll_path}'; Type = 'String' },
+        @{ Key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\LUI'; Name = 'AtomicTest'; Value = '#{dll_path}!AtomicEntry'; Type = 'String' },
+        @{ Key = 'HKLM:\SOFTWARE\Microsoft\MSDTC\XADLL'; Name = 'AtomicTest.dll'; Value = '#{dll_path}'; Type = 'String' }
+      )
+      function Get-MissingRoot($k) { $root = $null; $p = $k; while ($p -and -not (Test-Path -LiteralPath $p)) { $root = $p; $p = Split-Path -Path $p -Parent }; $root }
+      $backup = foreach ($e in $entries) {
+        $had = $false; $old = $null; $kind = 'String'
+        if (Test-Path -LiteralPath $e.Key) {
+          $item = Get-Item -LiteralPath $e.Key
+          if ($item.GetValueNames() -contains $e.Name) {
+            $had = $true
+            $kind = $item.GetValueKind($e.Name).ToString()
+            $old = $item.GetValue($e.Name, $null, 'DoNotExpandEnvironmentNames')
+          }
+        }
+        [pscustomobject]@{ Key = $e.Key; Name = $e.Name; CreatedRoot = (Get-MissingRoot $e.Key); HadValue = $had; OldKind = $kind; OldValue = $old }
+      }
+      $backup | Export-Clixml -Path "$env:TEMP\atomic_internal_hooks.xml"
+      foreach ($e in $entries) {
+        if (-not (Test-Path -LiteralPath $e.Key)) { New-Item -Path $e.Key -Force | Out-Null }
+        New-ItemProperty -LiteralPath $e.Key -Name $e.Name -Value $e.Value -PropertyType $e.Type -Force | Out-Null
+      }
+    cleanup_command: |
+      $f = "$env:TEMP\atomic_internal_hooks.xml"
+      if (Test-Path $f) {
+        foreach ($b in (Import-Clixml -Path $f)) {
+          if ($b.CreatedRoot) { Remove-Item -LiteralPath $b.CreatedRoot -Recurse -Force -ErrorAction Ignore }
+          elseif ($b.HadValue) { New-ItemProperty -LiteralPath $b.Key -Name $b.Name -Value $b.OldValue -PropertyType $b.OldKind -Force -ErrorAction Ignore | Out-Null }
+          else { Remove-ItemProperty -LiteralPath $b.Key -Name $b.Name -ErrorAction Ignore }
+        }
+        Remove-Item -Path $f -Force
+      }
+    name: powershell
+    elevation_required: true
+- name: Adobe Acrobat Test_Tools Plugin and ExtendScript Startup Script Creation
+  auto_generated_guid: 128d36ec-f05d-40c3-b290-4e50b1bbf1ba
+  description: |
+    Creates a file ending in `.api` under a `plug_ins\Test_Tools` folder (an Acrobat plug-in location that loads unsigned
+    plug-ins) and `.jsx` / `.jsxbin` files under `Adobe\Scripts\Startup` and `Adobe\Scripts\Shutdown` (ExtendScript files run by
+    Adobe applications at startup and shutdown). The files are placed under a throwaway folder that mimics the Adobe layout,
+    not under a real Adobe installation, and contain only a comment. Cleanup removes the folder.
+    Sigma rule: Potential Persistence Via Adobe Plug-In Or Startup Script File Creation.
+    References: https://www.hexacorn.com/blog/2024/11/15/beyond-good-ol-run-key-part-144/ and https://www.hexacorn.com/blog/2022/09/02/adobe-jsx-and-jsxbin-files/
+  supported_platforms:
+  - windows
+  input_arguments:
+    adobe_root:
+      description: 'Throwaway folder that mimics the Adobe folder layout; its name must end in Adobe.'
+      type: path
+      default: '$env:TEMP\AtomicRedTeam\Adobe'
+  executor:
+    command: |
+      $root = "#{adobe_root}"
+      $files = @(
+        "$root\Acrobat\Acrobat\plug_ins\Test_Tools\AtomicTest.api",
+        "$root\Scripts\Startup\AtomicTest.jsx",
+        "$root\Scripts\Shutdown\AtomicTest.jsxbin"
+      )
+      foreach ($f in $files) {
+        New-Item -ItemType Directory -Path (Split-Path $f) -Force | Out-Null
+        Set-Content -Path $f -Value "// Atomic Red Team test file"
+      }
+    cleanup_command: |
+      Remove-Item -Path "#{adobe_root}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: false
+- name: VMware Tools Usermode ShimPath and AdapterShimPath Registry Values
+  auto_generated_guid: 21d0ebcf-c1b0-49d9-a1d9-89c9fe6e38d4
+  description: |
+    Sets the `ShimPath` and `AdapterShimPath` values under `HKLM\SOFTWARE\VMware, Inc.\VMware Tools\Usermode`. The user mode
+    part of the VMware SVGA 3D display driver reads `AdapterShimPath` and loads the library it names into processes that
+    use Direct3D inside a VMware guest. The test does not need VMware: the libraries do not exist and nothing reads the values on
+    other hypervisors. Cleanup restores or removes the values and any key the test created.
+    Sigma rule: Potential Persistence Via VMware Tools Usermode ShimPath Registry Value.
+    Reference: https://www.hexacorn.com/blog/2018/03/26/beyond-good-ol-run-key-part-74/
+  supported_platforms:
+  - windows
+  input_arguments:
+    dll_path:
+      description: 'Library path written to both values, a library that does not exist.'
+      type: path
+      default: 'C:\Users\Public\AtomicTestShim.dll'
+  executor:
+    command: |
+      $entries = @(
+        @{ Key = 'HKLM:\SOFTWARE\VMware, Inc.\VMware Tools\Usermode'; Name = 'ShimPath'; Value = '#{dll_path}'; Type = 'String' },
+        @{ Key = 'HKLM:\SOFTWARE\VMware, Inc.\VMware Tools\Usermode'; Name = 'AdapterShimPath'; Value = '#{dll_path}'; Type = 'String' }
+      )
+      function Get-MissingRoot($k) { $root = $null; $p = $k; while ($p -and -not (Test-Path -LiteralPath $p)) { $root = $p; $p = Split-Path -Path $p -Parent }; $root }
+      $backup = foreach ($e in $entries) {
+        $had = $false; $old = $null; $kind = 'String'
+        if (Test-Path -LiteralPath $e.Key) {
+          $item = Get-Item -LiteralPath $e.Key
+          if ($item.GetValueNames() -contains $e.Name) {
+            $had = $true
+            $kind = $item.GetValueKind($e.Name).ToString()
+            $old = $item.GetValue($e.Name, $null, 'DoNotExpandEnvironmentNames')
+          }
+        }
+        [pscustomobject]@{ Key = $e.Key; Name = $e.Name; CreatedRoot = (Get-MissingRoot $e.Key); HadValue = $had; OldKind = $kind; OldValue = $old }
+      }
+      $backup | Export-Clixml -Path "$env:TEMP\atomic_vmware_shim.xml"
+      foreach ($e in $entries) {
+        if (-not (Test-Path -LiteralPath $e.Key)) { New-Item -Path $e.Key -Force | Out-Null }
+        New-ItemProperty -LiteralPath $e.Key -Name $e.Name -Value $e.Value -PropertyType $e.Type -Force | Out-Null
+      }
+    cleanup_command: |
+      $f = "$env:TEMP\atomic_vmware_shim.xml"
+      if (Test-Path $f) {
+        foreach ($b in (Import-Clixml -Path $f)) {
+          if ($b.CreatedRoot) { Remove-Item -LiteralPath $b.CreatedRoot -Recurse -Force -ErrorAction Ignore }
+          elseif ($b.HadValue) { New-ItemProperty -LiteralPath $b.Key -Name $b.Name -Value $b.OldValue -PropertyType $b.OldKind -Force -ErrorAction Ignore | Out-Null }
+          else { Remove-ItemProperty -LiteralPath $b.Key -Name $b.Name -ErrorAction Ignore }
+        }
+        Remove-Item -Path $f -Force
+      }
+    name: powershell
+    elevation_required: true
