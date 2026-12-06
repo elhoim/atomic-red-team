@@ -1,0 +1,98 @@
+attack_technique: T1557
+display_name: "Adversary-in-the-Middle"
+atomic_tests:
+- name: ADIDNS WPAD Record Created and Modified by a User Account
+  auto_generated_guid: 6e13fa33-ea48-4959-b4b2-edbc9e82a6bd
+  description: |
+    Creates an `A` record named `wpad` (the name is configurable, `*` creates a wildcard record) in the Active Directory-integrated DNS zone of the domain, then changes its address.
+    ADIDNS records can be created by any authenticated user by default and are used to hijack WPAD and wildcard name resolution for NTLM relay (adversary-in-the-middle).
+    The record points at the loopback address (127.0.0.1, then 127.0.0.2), so no client is redirected to another host, and the DNS Server global query block list already blocks `wpad` by default.
+    The record is created as the logged-on user (not a machine account, not SYSTEM) and deleted in the cleanup.
+    Requires a Domain Admin on a domain controller with the DNS Server role, "Audit Directory Service Changes" and a SACL on the MicrosoftDNS container (set by the prerequisites).
+    Sigma rules exercised: Suspicious ADIDNS Wildcard Or WPAD Record Creation (win_security_adidns_wildcard_or_wpad_record_created, event 5137) and AD-Integrated DNS Record Created Or Modified By Non-Machine Account (win_security_ad_dns_record_modified_by_non_machine_account, events 5137 and 5136).
+  supported_platforms:
+  - windows
+  input_arguments:
+    record_name:
+      description: "Name of the A record, wpad or * for a wildcard"
+      type: string
+      default: "wpad"
+    zone_name:
+      description: "AD-integrated DNS zone, empty to use the DNS name of the current domain"
+      type: string
+      default: ""
+  dependency_executor_name: powershell
+  dependencies:
+  - description: |
+      PowerShell module ActiveDirectory and an Active Directory domain reachable from this host (run on a domain controller as a Domain Admin)
+    prereq_command: |
+      Try {
+        Import-Module ActiveDirectory -ErrorAction Stop | Out-Null
+        Get-ADDomain -ErrorAction Stop | Out-Null
+        exit 0
+      } Catch {
+        exit 1
+      }
+    get_prereq_command: |
+      if ((Get-CimInstance -ClassName Win32_OperatingSystem).ProductType -eq 1) {
+        Add-WindowsCapability -Name (Get-WindowsCapability -Name RSAT.ActiveDirectory.DS* -Online).Name -Online
+      } else {
+        Install-WindowsFeature RSAT-AD-PowerShell
+      }
+      Write-Host "An Active Directory domain and Domain Admin rights are also required, this cannot be installed automatically."
+  - description: |
+      PowerShell module DnsServer (RSAT DNS Server tools) and an Active Directory-integrated DNS zone
+    prereq_command: |
+      Try { Import-Module DnsServer -ErrorAction Stop | Out-Null; exit 0 } Catch { exit 1 }
+    get_prereq_command: |
+      if ((Get-CimInstance -ClassName Win32_OperatingSystem).ProductType -eq 1) {
+        Add-WindowsCapability -Name (Get-WindowsCapability -Name Rsat.Dns.Tools* -Online).Name -Online
+      } else {
+        Install-WindowsFeature RSAT-DNS-Server
+      }
+  - description: |
+      The advanced audit policy subcategory "Directory Service Changes" must audit successful events
+    prereq_command: |
+      if ((auditpol /get /subcategory:"Directory Service Changes") -match "Success") { exit 0 } else { exit 1 }
+    get_prereq_command: |
+      auditpol /set /subcategory:"Directory Service Changes" /success:enable
+  - description: |
+      An auditing SACL (Everyone, Success, CreateChild, WriteProperty, this object and all descendants) must exist on the CN=MicrosoftDNS container of the domain DNS partition (the zones and their records inherit the rule), so that the Directory Service Changes or Access events are generated
+    prereq_command: |
+      Import-Module ActiveDirectory
+      $domainDn = (Get-ADDomain).DistinguishedName
+      $cfgDn = (Get-ADRootDSE).configurationNamingContext
+      $dn = "CN=MicrosoftDNS,DC=DomainDnsZones,$domainDn"
+      $acl = Get-Acl -Path "AD:\$dn" -Audit
+      $found = $acl.GetAuditRules($true, $false, [System.Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq "S-1-1-0" -and (([int]$_.ActiveDirectoryRights -band 33) -eq 33) -and ($_.AuditFlags -match "Success") }
+      if ($found) { exit 0 } else { exit 1 }
+    get_prereq_command: |
+      Import-Module ActiveDirectory
+      $domainDn = (Get-ADDomain).DistinguishedName
+      $cfgDn = (Get-ADRootDSE).configurationNamingContext
+      $dn = "CN=MicrosoftDNS,DC=DomainDnsZones,$domainDn"
+      $acl = Get-Acl -Path "AD:\$dn" -Audit
+      $rule = New-Object System.DirectoryServices.ActiveDirectoryAuditRule([System.Security.Principal.SecurityIdentifier]"S-1-1-0", "CreateChild, WriteProperty", "Success", "All")
+      $acl.AddAuditRule($rule)
+      Set-Acl -Path "AD:\$dn" -AclObject $acl
+  executor:
+    command: |
+      Import-Module ActiveDirectory
+      Import-Module DnsServer
+      $zone = "#{zone_name}"
+      if (-not $zone) { $zone = (Get-ADDomain).DNSRoot }
+      $dc = $env:COMPUTERNAME
+      Add-DnsServerResourceRecordA -ZoneName $zone -Name "#{record_name}" -IPv4Address "127.0.0.1" -ComputerName $dc
+      Start-Sleep -Seconds 2
+      $old = Get-DnsServerResourceRecord -ZoneName $zone -Name "#{record_name}" -RRType A -ComputerName $dc
+      $new = $old.Clone()
+      $new.RecordData.IPv4Address = [System.Net.IPAddress]::Parse("127.0.0.2")
+      Set-DnsServerResourceRecord -ZoneName $zone -OldInputObject $old -NewInputObject $new -ComputerName $dc
+    cleanup_command: |
+      Import-Module ActiveDirectory
+      Import-Module DnsServer
+      $zone = "#{zone_name}"
+      if (-not $zone) { $zone = (Get-ADDomain).DNSRoot }
+      Remove-DnsServerResourceRecord -ZoneName $zone -Name "#{record_name}" -RRType A -ComputerName $env:COMPUTERNAME -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
