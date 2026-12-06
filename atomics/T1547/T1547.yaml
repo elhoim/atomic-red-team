@@ -62,7 +62,8 @@ atomic_tests:
     Creates `C:\Windows\System32\servercoreshelllaunch.bat`, the batch file that Server Core runs when the interactive shell starts, a persistence location that only servicing components should write.
     The file normally exists on Server Core only. The test refuses to run when the file already exists (it never overwrites or takes ownership of a real one) and the cleanup deletes the file it created.
     The batch file only contains a comment.
-    Sigma rule exercised: Potential Persistence Via servercoreshelllaunch.bat Modification (file_event_win_servercoreshelllaunch_bat_modification).
+    Sigma rule exercised: Potential Persistence Via ServerCoreShellLaunch.BAT Modification (file_event_win_servercoreshelllaunch_bat_modification).
+    References: https://www.hexacorn.com/blog/2025/08/17/beyond-good-ol-run-key-part-150/
   supported_platforms:
   - windows
   input_arguments:
