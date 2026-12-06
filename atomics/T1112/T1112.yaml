@@ -1499,3 +1499,46 @@ atomic_tests:
       Remove-Item -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Print\Printers\#{printer_name}" -Recurse -Force -ErrorAction Ignore
     name: powershell
     elevation_required: true
+- name: DNS Server Global Query Block List Tampering
+  auto_generated_guid: c15cfaf5-559c-4d5c-8446-1ead98bc7863
+  description: |
+    Disables the DNS Server global query block list (`EnableGlobalQueryBlockList = 0`) and writes the `GlobalQueryBlockList` multi-string value (the default `wpad` and `isatap` entries) under
+    `HKLM\SYSTEM\CurrentControlSet\Services\DNS\Parameters`. Removing `wpad` and `isatap` from the block list enables WPAD and ISATAP name hijacking through ADIDNS or a DNS record.
+    The DNS Server reads these values at service start only and the test does not restart the service, so nothing is blocked or unblocked. The original values are saved and restored by the cleanup
+    (the key is deleted when it did not exist, for example on a host without the DNS Server role).
+    Sigma rule exercised: Potential DNS Server Global Query Block List Tampering (registry_set_dns_server_global_query_block_list_tampering).
+  supported_platforms:
+  - windows
+  input_arguments:
+    blocked_names:
+      description: "Names written to GlobalQueryBlockList, comma separated"
+      type: string
+      default: "wpad,isatap"
+  executor:
+    command: |
+      $key = "HKLM:\SYSTEM\CurrentControlSet\Services\DNS\Parameters"
+      $state = @{ KeyExisted = (Test-Path $key); Enable = $null; List = $null }
+      if ($state.KeyExisted) {
+        $p = Get-ItemProperty -Path $key
+        $state.Enable = $p.EnableGlobalQueryBlockList
+        $state.List = $p.GlobalQueryBlockList
+      }
+      $state | ConvertTo-Json | Set-Content -Path "$env:TEMP\T1112_gqbl_state.json"
+      if (-not $state.KeyExisted) { New-Item -Path $key -Force | Out-Null }
+      New-ItemProperty -Path $key -Name EnableGlobalQueryBlockList -Value 0 -PropertyType DWord -Force | Out-Null
+      New-ItemProperty -Path $key -Name GlobalQueryBlockList -Value ("#{blocked_names}" -split ",") -PropertyType MultiString -Force | Out-Null
+    cleanup_command: |
+      $key = "HKLM:\SYSTEM\CurrentControlSet\Services\DNS\Parameters"
+      $f = "$env:TEMP\T1112_gqbl_state.json"
+      if (Test-Path $f) {
+        $s = Get-Content $f -Raw | ConvertFrom-Json
+        if (-not $s.KeyExisted) {
+          Remove-Item -Path $key -Recurse -Force -ErrorAction Ignore
+        } else {
+          if ($null -ne $s.Enable) { Set-ItemProperty -Path $key -Name EnableGlobalQueryBlockList -Value $s.Enable } else { Remove-ItemProperty -Path $key -Name EnableGlobalQueryBlockList -ErrorAction Ignore }
+          if ($null -ne $s.List) { Set-ItemProperty -Path $key -Name GlobalQueryBlockList -Value ([string[]]$s.List) } else { Remove-ItemProperty -Path $key -Name GlobalQueryBlockList -ErrorAction Ignore }
+        }
+        Remove-Item $f -Force
+      }
+    name: powershell
+    elevation_required: true
