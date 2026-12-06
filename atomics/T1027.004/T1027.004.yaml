@@ -139,3 +139,33 @@ atomic_tests:
     command: |
       go run #{input_file}
     name: sh
+- name: .NET Compiler Started By Script Hosts And rundll32
+  auto_generated_guid: 71a43139-3378-4c11-8a3d-82910c36c54a
+  description: |
+    Starts `vbc.exe /?` from `wscript.exe` and from `mshta.exe` and `csc.exe /?` from `rundll32.exe`, parents that
+    do not normally start a .NET compiler. Nothing is compiled. Cleanup removes the script files.
+    Sigma rule: Potential .NET Payload Compilation Via Script Host Or LOLBin.
+    Reference: https://github.com/elastic/detection-rules/blob/f4ef34b1c996da53880053dd497ca546c1b0bbfa/rules/windows/defense_evasion_dotnet_compiler_parent_process.toml
+  supported_platforms:
+  - windows
+  input_arguments:
+    work_dir:
+      description: 'Throwaway folder that holds the scripts.'
+      type: path
+      default: 'C:\Users\Public\AtomicRedTeam\DotnetParent'
+    dotnet_dir:
+      description: '.NET Framework folder with the compilers.'
+      type: path
+      default: 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319'
+  executor:
+    command: |
+      New-Item -ItemType Directory -Path "#{work_dir}" -Force | Out-Null
+      Set-Content -Path "#{work_dir}\run_vbc.vbs" -Value 'CreateObject("WScript.Shell").Run """#{dotnet_dir}\vbc.exe"" /nologo /?", 0, True'
+      Start-Process -FilePath "$env:SystemRoot\System32\wscript.exe" -ArgumentList '//B //NoLogo "#{work_dir}\run_vbc.vbs"' -Wait
+      Set-Content -Path "#{work_dir}\run_vbc.hta" -Value '<script language="VBScript">CreateObject("WScript.Shell").Run """#{dotnet_dir}\vbc.exe"" /nologo /?", 0, True : self.close</script>'
+      Start-Process -FilePath "$env:SystemRoot\System32\mshta.exe" -ArgumentList '"#{work_dir}\run_vbc.hta"' -Wait
+      Start-Process -FilePath "$env:SystemRoot\System32\rundll32.exe" -ArgumentList 'shell32.dll,ShellExec_RunDLL #{dotnet_dir}\csc.exe /nologo /?' -Wait
+    cleanup_command: |
+      Remove-Item -Path "#{work_dir}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: false
