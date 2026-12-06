@@ -1,0 +1,57 @@
+attack_technique: T1176.001
+display_name: "Software Extensions: Browser Extensions"
+atomic_tests:
+- name: Chromium Browser Extension Force-Install Policy Registry Key
+  auto_generated_guid: bc598c5d-10fc-43fb-8fae-ab39d73e9495
+  description: |
+    The `ExtensionInstallForcelist` policy makes Chrome, Edge, Brave and Chromium install and lock an extension without user interaction,
+    and malware sets it to install a malicious extension.
+    The test creates the policy value for Chrome, with a made-up extension identifier and a loopback update URL, with `reg.exe`.
+    No extension is served on that address. The policy key is removed by the cleanup command. A browser that is running while the key exists can show the policy as applied.
+    Exercises the Sigma rule "Potential Browser Extension Force-Install Via Chromium Policy Registry Key" (a2dc4dd6-8b19-4fb8-831d-8fdb8fade781).
+  supported_platforms:
+  - windows
+  input_arguments:
+    policy_key:
+      description: Policy key of the browser vendor (Google\Chrome, Microsoft\Edge, BraveSoftware\Brave or Chromium).
+      type: string
+      default: Google\Chrome
+    extension_entry:
+      description: Extension identifier and update URL, with an unused loopback address.
+      type: string
+      default: abcdefghijklmnopabcdefghijklmnop;http://127.0.0.1/atomic-update.xml
+  executor:
+    command: |
+      reg.exe add "HKLM\SOFTWARE\Policies\#{policy_key}\ExtensionInstallForcelist" /v 99 /t REG_SZ /d "#{extension_entry}" /f
+    cleanup_command: |
+      reg.exe delete "HKLM\SOFTWARE\Policies\#{policy_key}\ExtensionInstallForcelist" /v 99 /f >nul 2>&1
+    name: command_prompt
+    elevation_required: true
+- name: Browser Extension Package Created by a Non-browser Process
+  auto_generated_guid: fc714b0f-24ef-4728-992c-4da39bf0d43f
+  description: |
+    Malware drops `.crx` (Chromium) and `.xpi` (Firefox) extension packages in the profile directories of the browsers to side-load an extension.
+    The test uses PowerShell to write one placeholder `.crx` file below a `User Data` directory in `%LOCALAPPDATA%` and one placeholder `.xpi` file in a `Profiles\...\Extensions`
+    directory in `%APPDATA%`. The directories are throwaway directories, not the profile of an installed browser, and the files are not valid packages.
+    The directories are removed by the cleanup command.
+    Exercises the Sigma rule "Potential Browser Extension Sideloading - Extension Package Created By Non-Browser Process" (2c1ffc3c-00b0-47a7-8bd4-90b4a4a3d331).
+  supported_platforms:
+  - windows
+  input_arguments:
+    work_dir_name:
+      description: Name of the throwaway directory created in the local and roaming application data directories.
+      type: string
+      default: AtomicTestBrowser
+  executor:
+    command: |
+      $crx = Join-Path $env:LOCALAPPDATA "#{work_dir_name}\User Data\Default\Extensions\atomictest.crx"
+      $xpi = Join-Path $env:APPDATA "#{work_dir_name}\Profiles\atomictest.default\Extensions\atomictest@example.com.xpi"
+      foreach ($f in @($crx, $xpi)) {
+        New-Item -Path (Split-Path $f) -ItemType Directory -Force | Out-Null
+        Set-Content -Path $f -Value "AtomicTest placeholder, not an extension package"
+      }
+    cleanup_command: |
+      Remove-Item -Path (Join-Path $env:LOCALAPPDATA "#{work_dir_name}") -Recurse -Force -ErrorAction Ignore
+      Remove-Item -Path (Join-Path $env:APPDATA "#{work_dir_name}") -Recurse -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: false
