@@ -218,3 +218,291 @@ atomic_tests:
       del /F /Q "#{target_dll}" >nul 2>&1
     name: command_prompt
     elevation_required: true
+- name: DLL Sideloading Payload Files - ShadowPad Loader Pairs (.dat files)
+  auto_generated_guid: b249032a-10ac-47e8-a8ce-c3baa1785897
+  description: |
+    Emulates the staging step of ShadowPad DLL sideloading chains, where the encrypted payload is dropped next to the
+    legitimate signed executable under a loader-specific name such as `log.dll.dat`, `secur32.dll.dat`, `iviewers.dll.dat`
+    or `RasTls.dat`. The test only writes four harmless placeholder text files with these names and removes them in cleanup,
+    no loader and no payload are involved.
+    Sigma rule: Suspicious DLL Sideloading Payload File Creation - ShadowPad Loader Pairs (27b5dd40-d9ef-488d-8b36-70ff88a2c90f).
+    References: https://www.hexacorn.com/blog/2023/02/25/beyond-good-ol-run-key-part-141/ and https://www.sophos.com/en-us/research/shadowpad-malware-analysis
+  supported_platforms:
+  - windows
+  input_arguments:
+    target_dir:
+      description: Directory where the placeholder payload files are created.
+      type: path
+      default: C:\Users\Public
+  executor:
+    command: |
+      foreach ($name in "iviewers.dll.dat","log.dll.dat","RasTls.dat","secur32.dll.dat") {
+        Set-Content -Path (Join-Path "#{target_dir}" $name) -Value "Atomic Red Team harmless placeholder" -Force
+      }
+    cleanup_command: |
+      foreach ($name in "iviewers.dll.dat","log.dll.dat","RasTls.dat","secur32.dll.dat") {
+        Remove-Item -Path (Join-Path "#{target_dir}" $name) -Force -ErrorAction Ignore
+      }
+    name: powershell
+- name: DLL Sideloading - hpqhvsei.dll and RasTls.dll Loaded Outside HP and Symantec Directories
+  auto_generated_guid: cb94b36b-3f8c-4493-a63d-7be4a034eb8c
+  description: |
+    Emulates the sideloading of the HP (`hpqhvsei.dll`) and Symantec (`RasTls.dll`) libraries used by Winnti and ShadowPad
+    loaders. The test copies the genuine, signed `version.dll` from System32 to the temp directory under these two names
+    and loads both copies with `LoadLibrary` from a PowerShell process, so a library load event for each file name is
+    produced from outside the HP and Symantec installation directories. Nothing malicious is loaded.
+    Sigma rule: Potential HP Or Symantec DLL Sideloading - Hpqhvsei And RasTls (c30ede32-670a-4356-aa04-3a760a241aec).
+    References: https://www.hexacorn.com/blog/2023/02/25/beyond-good-ol-run-key-part-141/ and https://www.welivesecurity.com/2020/01/31/winnti-group-targeting-universities-hong-kong/
+  supported_platforms:
+  - windows
+  input_arguments:
+    source_dll:
+      description: Harmless signed library that is copied under the sideloaded names.
+      type: path
+      default: C:\Windows\System32\version.dll
+    target_dir:
+      description: Directory that receives the renamed copies.
+      type: path
+      default: $env:TEMP
+  executor:
+    command: |
+      Add-Type -Namespace Atomic -Name Native -MemberDefinition '[DllImport("kernel32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr LoadLibraryW(string lpFileName);'
+      foreach ($name in "hpqhvsei.dll","RasTls.dll") {
+        $dll = Join-Path "#{target_dir}" $name
+        Copy-Item -Path "#{source_dll}" -Destination $dll -Force
+        [Atomic.Native]::LoadLibraryW($dll) | Out-Null
+      }
+    cleanup_command: |
+      foreach ($name in "hpqhvsei.dll","RasTls.dll") {
+        Remove-Item -Path (Join-Path "#{target_dir}" $name) -Force -ErrorAction Ignore
+      }
+    name: powershell
+- name: DLL Sideloading Preparation - SideBySide PreferExternalManifest Registry Value
+  auto_generated_guid: bcac884f-1a0e-4962-99d4-43c2bdd51113
+  description: |
+    Sets the `PreferExternalManifest` DWORD value to 1 under `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\SideBySide`.
+    With this value the side-by-side loader honours an external `<application>.exe.manifest` file next to an executable even if
+    the executable embeds a manifest, which lets an attacker redirect DLL loading (for example to a different `comctl32.dll`
+    version). The test only sets the value and removes it again in cleanup, no manifest is created.
+    Sigma rule: Potential DLL Sideloading Preparation Via PreferExternalManifest (de921673-d547-41bd-84f3-a8ff875af841).
+    References: https://www.hexacorn.com/blog/2017/12/29/beyond-good-ol-run-key-part-69/
+  supported_platforms:
+  - windows
+  executor:
+    command: |
+      reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\SideBySide" /v PreferExternalManifest /t REG_DWORD /d 1 /f
+    cleanup_command: |
+      reg delete "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\SideBySide" /v PreferExternalManifest /f >nul 2>&1
+    name: command_prompt
+    elevation_required: true
+- name: DLL Hijacking - Direct3D Debug Runtime Loading Enabled
+  auto_generated_guid: 233b8894-0cad-4aa3-a0aa-02218adbc338
+  description: |
+    Enables the Direct3D debug runtime by setting `LoadDebugRuntime` (Direct3D 9) under `HKLM\SOFTWARE\Microsoft\Direct3D` and
+    `D3D10LoadDebugRuntime` (Direct3D 10) under a per-application subkey. When set, applications that use Direct3D try to load
+    the debug layer DLLs (for example `d3d9d.dll`) from their search path, which makes the setting a DLL hijacking primitive.
+    The test writes both values and removes them in cleanup, no DLL is dropped.
+    Sigma rule: Direct3D Debug Runtime Loading Enabled (fc85a15a-2c8b-4ab8-b4c8-3e8388361839).
+    References: https://www.hexacorn.com/blog/2014/08/04/beyond-good-ol-run-key-part-15/
+  supported_platforms:
+  - windows
+  input_arguments:
+    application_key:
+      description: Name of the per-application subkey under Direct3D that receives the D3D10LoadDebugRuntime value.
+      type: string
+      default: AtomicRedTeam.exe
+  executor:
+    command: |
+      reg add "HKLM\SOFTWARE\Microsoft\Direct3D" /v LoadDebugRuntime /t REG_DWORD /d 1 /f
+      reg add "HKLM\SOFTWARE\Microsoft\Direct3D\#{application_key}" /v D3D10LoadDebugRuntime /t REG_DWORD /d 1 /f
+    cleanup_command: |
+      reg delete "HKLM\SOFTWARE\Microsoft\Direct3D" /v LoadDebugRuntime /f >nul 2>&1
+      reg delete "HKLM\SOFTWARE\Microsoft\Direct3D\#{application_key}" /f >nul 2>&1
+    name: command_prompt
+    elevation_required: true
+- name: DLL Redirection - DotLocal File Creation
+  auto_generated_guid: 8aad0d4c-9e6b-4d33-b1bd-851efd58f588
+  description: |
+    Creates an empty `<application>.exe.local` file. When such a file or folder exists next to an executable, the Windows loader
+    redirects DLL loading to a `<application>.exe.local` folder (DotLocal DLL redirection), which attackers use to load a
+    planted library in place of a system one. The test only creates the marker file and removes it in cleanup.
+    Sigma rule: Potential DLL Redirection Via DotLocal File Creation (838781c7-92db-4068-bb75-1bbf960645a2).
+    References: https://www.hexacorn.com/blog/2015/01/09/beyond-good-ol-run-key-part-23/ and https://learn.microsoft.com/en-us/windows/win32/dlls/dynamic-link-library-redirection
+  supported_platforms:
+  - windows
+  input_arguments:
+    local_file:
+      description: Path of the DotLocal marker file to create.
+      type: path
+      default: $env:TEMP\notepad.exe.local
+  executor:
+    command: |
+      New-Item -Path "#{local_file}" -ItemType File -Force | Out-Null
+    cleanup_command: |
+      Remove-Item -Path "#{local_file}" -Force -ErrorAction Ignore
+    name: powershell
+- name: DLL Hijacking - Perl2Exe Phantom Module Storage File Creation
+  auto_generated_guid: a679b0da-0c77-4f73-ae8c-835399b36be1
+  description: |
+    Perl2Exe-packed executables extract their embedded Perl modules into a `PERL2EXE_STORAGE` folder next to the executable
+    or in the temp directory and load them from there, so a module dropped into that folder is loaded instead of the packed
+    one. The test creates a placeholder module in a `PERL2EXE_STORAGE` folder and removes the folder in cleanup.
+    Sigma rule: Perl2Exe Phantom Module Storage File Creation (b8a48e45-0e0b-44a6-9f19-6e2b7a347c09).
+    References: https://www.hexacorn.com/blog/2015/01/06/beyond-good-ol-run-key-part-22/
+  supported_platforms:
+  - windows
+  input_arguments:
+    storage_dir:
+      description: PERL2EXE_STORAGE folder that receives the placeholder module.
+      type: path
+      default: $env:TEMP\PERL2EXE_STORAGE
+  executor:
+    command: |
+      New-Item -Path "#{storage_dir}" -ItemType Directory -Force | Out-Null
+      Set-Content -Path "#{storage_dir}\atomic.pm" -Value "# Atomic Red Team harmless placeholder" -Force
+    cleanup_command: |
+      Remove-Item -Path "#{storage_dir}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+- name: DLL Hijacking - Visual Basic 6 and MFC Localization DLL Creation
+  auto_generated_guid: ed374d62-cfd8-45c8-b971-414d703c3f62
+  description: |
+    Visual Basic 6 and MFC applications load localized resource libraries (`vb6<lang>.dll`, `vbame.dll` from System32 or
+    SysWOW64, `mfc<NN>[u]loc.dll` from the application folder) that do not exist on a default Windows install, which makes
+    them phantom DLL hijacking candidates. The test copies the genuine, signed `version.dll` as `vb6fr.dll` into System32
+    and as `mfc140uloc.dll` into the temp directory, and removes both copies in cleanup. Nothing is loaded.
+    Sigma rule: Visual Basic 6 Or MFC Localization DLL Creation (f0d90def-9682-4f90-a253-ba3fd44100d4).
+    References: https://www.hexacorn.com/blog/2015/01/01/beyond-good-ol-run-key-part-20/ and https://www.hexacorn.com/blog/2015/01/03/beyond-good-ol-run-key-part-21/
+  supported_platforms:
+  - windows
+  input_arguments:
+    source_dll:
+      description: Harmless signed library that is copied under the phantom names.
+      type: path
+      default: C:\Windows\System32\version.dll
+    vb6_dll:
+      description: Visual Basic 6 localization library path in System32.
+      type: path
+      default: C:\Windows\System32\vb6fr.dll
+    mfc_dll:
+      description: MFC localization library path in an arbitrary folder.
+      type: path
+      default: $env:TEMP\mfc140uloc.dll
+  executor:
+    command: |
+      Copy-Item -Path "#{source_dll}" -Destination "#{vb6_dll}" -Force
+      Copy-Item -Path "#{source_dll}" -Destination "#{mfc_dll}" -Force
+    cleanup_command: |
+      Remove-Item -Path "#{vb6_dll}","#{mfc_dll}" -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
+- name: Phantom DLL Hijacking - Unsigned DLL Loaded as an Uncommon Non-Existent System DLL
+  auto_generated_guid: 85cd83a2-9376-4165-91ac-42323d53af9d
+  description: |
+    Emulates the planting of a DLL under the name of a library that services or system binaries try to load but that does not
+    exist on a default Windows install (`msfte.dll`, `phoneinfo.dll`, `WinAppXRT.dll`, `UsoSelfhost.dll` and others).
+    The test compiles an unsigned stub assembly with `Add-Type`, copies it to System32 under the phantom name and loads it
+    with `LoadLibrary` from a PowerShell process, which produces a library load event for an unsigned DLL at a path that
+    normally holds no such file. The stub only defines an empty class, and is deleted in cleanup.
+    Sigma rule: Potential Phantom DLL Load Of Uncommon Non-Existent System DLL (47bcea9f-4804-4abb-abba-1e4cffbf9e35).
+    References: https://www.hexacorn.com/blog/2015/02/23/beyond-good-ol-run-key-part-28/ and https://www.hexacorn.com/blog/2024/12/20/beyond-good-ol-run-key-part-145/
+  supported_platforms:
+  - windows
+  input_arguments:
+    phantom_dll:
+      description: Path of the phantom DLL that the unsigned stub is copied to.
+      type: path
+      default: C:\Windows\System32\phoneinfo.dll
+  executor:
+    command: |
+      if (Test-Path "#{phantom_dll}") { throw "#{phantom_dll} already exists, choose another phantom DLL name" }
+      $stub = Join-Path $env:TEMP "atomic_phantom_stub.dll"
+      Add-Type -TypeDefinition 'public class AtomicPhantomStub { public static int Id() { return 1; } }' -OutputAssembly $stub -OutputType Library
+      Copy-Item -Path $stub -Destination "#{phantom_dll}" -Force
+      Add-Type -Namespace Atomic -Name Native -MemberDefinition '[DllImport("kernel32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr LoadLibraryW(string lpFileName);'
+      [Atomic.Native]::LoadLibraryW("#{phantom_dll}") | Out-Null
+    cleanup_command: |
+      if ((Test-Path "#{phantom_dll}") -and ((Get-AuthenticodeSignature -FilePath "#{phantom_dll}").Status -eq 'NotSigned')) { Remove-Item -Path "#{phantom_dll}" -Force -ErrorAction Ignore }
+      Remove-Item -Path (Join-Path $env:TEMP "atomic_phantom_stub.dll") -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
+- name: DLL Hijacking - ThinApp Plug-in DLL Creation (ThinstallPlugins and os_debug.dll)
+  auto_generated_guid: 417350f2-5a79-443e-841a-016c9a55df7c
+  description: |
+    VMware ThinApp loads every DLL from a `ThinstallPlugins` folder under Program Files into packaged applications, and
+    loads a file named `os_debug.dll` from the application folder when debugging is enabled. The test drops two harmless
+    placeholder files that match these locations and removes them (and the `ThinstallPlugins` folder when it is empty) in cleanup. Nothing is loaded.
+    Sigma rule: Potential Persistence Via ThinApp Plug-in DLL - File Creation (06db7c0f-7482-40d7-b8d4-ba2d8e01011f).
+    References: https://www.hexacorn.com/blog/2016/07/08/beyond-good-ol-run-key-part-41/
+  supported_platforms:
+  - windows
+  input_arguments:
+    plugin_dir:
+      description: ThinApp plug-in folder.
+      type: path
+      default: C:\Program Files\ThinstallPlugins
+    os_debug_dll:
+      description: Placeholder os_debug.dll path.
+      type: path
+      default: $env:TEMP\os_debug.dll
+  executor:
+    command: |
+      New-Item -Path "#{plugin_dir}" -ItemType Directory -Force | Out-Null
+      Set-Content -Path "#{plugin_dir}\atomic_plugin.dll" -Value "Atomic Red Team harmless placeholder" -Force
+      Set-Content -Path "#{os_debug_dll}" -Value "Atomic Red Team harmless placeholder" -Force
+    cleanup_command: |
+      Remove-Item -Path "#{plugin_dir}\atomic_plugin.dll","#{os_debug_dll}" -Force -ErrorAction Ignore
+      try { [System.IO.Directory]::Delete("#{plugin_dir}") } catch {}
+    name: powershell
+    elevation_required: true
+- name: DLL Sideloading - riched20.dll Loaded From a User-Writable Folder
+  auto_generated_guid: 0c66da24-0cb6-4011-b1dd-efdd4638a4f5
+  description: |
+    Applications that use rich edit controls load `riched20.dll` (or `riched32.dll`), and a copy planted next to the executable
+    is loaded in place of the System32 one. The test copies the genuine, signed `riched20.dll` to the temp directory and loads
+    that copy with `LoadLibrary` from a PowerShell process, which produces a library load event for `riched20.dll` outside
+    Program Files and the Windows system folders. Nothing malicious is loaded, and the copy is deleted in cleanup.
+    Sigma rule: Potential Rich Edit DLL Sideloading (2192a1ed-56dc-423d-b958-4592459df7e9).
+    References: https://www.hexacorn.com/blog/2016/03/01/beyond-good-ol-run-key-part-35/ and https://learn.microsoft.com/en-us/windows/win32/controls/about-rich-edit-controls
+  supported_platforms:
+  - windows
+  input_arguments:
+    source_dll:
+      description: Genuine signed library that is copied.
+      type: path
+      default: C:\Windows\System32\riched20.dll
+    target_dll:
+      description: Location of the copy that is loaded.
+      type: path
+      default: $env:TEMP\riched20.dll
+  executor:
+    command: |
+      Copy-Item -Path "#{source_dll}" -Destination "#{target_dll}" -Force
+      Add-Type -Namespace Atomic -Name Native -MemberDefinition '[DllImport("kernel32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr LoadLibraryW(string lpFileName);'
+      [Atomic.Native]::LoadLibraryW("#{target_dll}") | Out-Null
+    cleanup_command: |
+      Remove-Item -Path "#{target_dll}" -Force -ErrorAction Ignore
+    name: powershell
+- name: DLL Sideloading - Unsigned DLL Loaded From a Suspicious Folder
+  auto_generated_guid: 4c1f833e-95c0-4e26-96c7-05e4193304fe
+  description: |
+    Compiles an unsigned stub assembly with `Add-Type` into a world-writable folder that attackers commonly use to stage
+    sideloaded libraries (`C:\Users\Public` by default) and loads it with `LoadLibrary` from a PowerShell process. This produces
+    a library load event for an unsigned DLL from a folder that normally holds no libraries. The stub only defines an empty
+    class and is deleted in cleanup.
+    Sigma rule: Potential DLL Sideloading Of Unsigned DLL From Suspicious Location (5658ac17-2afb-43d4-87bb-7ada5c1eb22b).
+    References: https://www.elastic.co/security-labs/blog/Hunting-for-Suspicious-Windows-Libraries-for-Execution-and-Evasion and https://www.trendmicro.com/en_us/research/22/k/earth-preta-spear-phishing-governments-worldwide.html
+  supported_platforms:
+  - windows
+  input_arguments:
+    target_dll:
+      description: Path of the unsigned stub DLL, the folder must be one of the suspicious locations.
+      type: path
+      default: C:\Users\Public\atomic_unsigned_stub.dll
+  executor:
+    command: |
+      Add-Type -TypeDefinition 'public class AtomicUnsignedStub { public static int Id() { return 1; } }' -OutputAssembly "#{target_dll}" -OutputType Library
+      Add-Type -Namespace Atomic -Name Native -MemberDefinition '[DllImport("kernel32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr LoadLibraryW(string lpFileName);'
+      [Atomic.Native]::LoadLibraryW("#{target_dll}") | Out-Null
+    cleanup_command: |
+      Remove-Item -Path "#{target_dll}" -Force -ErrorAction Ignore
+    name: powershell
