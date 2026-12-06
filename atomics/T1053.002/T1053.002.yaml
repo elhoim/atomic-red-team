@@ -89,27 +89,24 @@ atomic_tests:
     elevation_required: false
     command: |
       kubectl run #{pod_name} --image=#{image_name} --restart=Never --attach --rm -i -- bash -lc "apt-get update -y >/dev/null 2>&1 && apt-get install -y at >/dev/null 2>&1 && (atd || /usr/sbin/atd) && echo '#{at_command}' | at #{time_spec} && at -l"
-- name: Remote Scheduled Task Creation Over the atsvc Named Pipe (schtasks /s)
+- name: Remote Task Scheduler Access Over the atsvc Named Pipe
   auto_generated_guid: 2a5a2510-873e-4f1a-afb1-2d8f28c35f7e
   description: |
-    Creates a scheduled task on a remote (or the local) computer with `schtasks /create /s <target>`. The Task Scheduler remote protocol is carried over the `atsvc` named pipe on `\\<target>\IPC$`,
-    which is how remote task creation by tools such as schtasks, `at` and Impacket atexec reaches the target. The task runs `cmd.exe /c echo` once, at a time that never comes before the cleanup deletes the task.
-    The audit event is logged on the target host, so to exercise the Sigma rule run the test from another host with `target_host` set to the host that audits "Detailed File Share"
-    (the default is the local computer name, which loops back through SMB on the same host).
-    Requires an administrator on the target and "Audit Detailed File Share" on the target host (set by the prerequisite when the target is the local host).
+    Opens the Task Scheduler remote protocol named pipe `atsvc` on `\\<target>\IPC$` over SMB with a .NET named pipe client. This is the transport that at.exe style remote task creation and Impacket atexec use,
+    and it is what the Sigma rule keys on (event 5145, share `\\*\IPC$`, relative target `atsvc`, `WriteData` access). No task is created and the pipe is closed straight away.
+    `schtasks /create /s <target>` is not used on purpose: it reaches the Task Scheduler over RPC on TCP and does not touch the `atsvc` pipe (verified on Windows Server 2025, no 5145 event), and `at.exe` is
+    not supported on current Windows.
+    The audit event is logged on the target host. The default target is the local computer reached over SMB loopback (verified to log the event); set `target_host` to another host that audits "Detailed File Share"
+    to exercise the remote case. Requires an administrator on the target and "Audit Detailed File Share" on the target host (set by the prerequisite when the target is the local host).
     Sigma rule exercised: Remote Task Creation via ATSVC Named Pipe (win_security_atsvc_task, event 5145).
-    References: https://web.archive.org/web/20230409194125/https://blog.menasec.net/2019/03/threat-hunting-25-scheduled-tasks-for.html and https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/schtasks-create
+    References: https://web.archive.org/web/20230409194125/https://blog.menasec.net/2019/03/threat-hunting-25-scheduled-tasks-for.html and https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-tsch/fa8c0e8f-bd63-4c24-92e4-4b5a9a9dcdd3
   supported_platforms:
   - windows
   input_arguments:
     target_host:
-      description: "Computer on which the task is created"
+      description: "Computer whose atsvc pipe is opened (use the computer name, not localhost, for a local test)"
       type: string
-      default: "%COMPUTERNAME%"
-    task_name:
-      description: "Name of the scheduled task"
-      type: string
-      default: "AtomicAtsvcTask"
+      default: "$env:COMPUTERNAME"
   dependency_executor_name: powershell
   dependencies:
   - description: |
@@ -120,8 +117,9 @@ atomic_tests:
       auditpol /set /subcategory:"Detailed File Share" /success:enable
   executor:
     command: |
-      schtasks.exe /create /s #{target_host} /tn "#{task_name}" /tr "cmd.exe /c echo atomic" /sc once /st 23:59 /ru SYSTEM /f
-    cleanup_command: |
-      schtasks.exe /delete /s #{target_host} /tn "#{task_name}" /f
-    name: command_prompt
+      $pipe = New-Object System.IO.Pipes.NamedPipeClientStream("#{target_host}", "atsvc", [System.IO.Pipes.PipeDirection]::InOut, [System.IO.Pipes.PipeOptions]::None, [System.Security.Principal.TokenImpersonationLevel]::Impersonation)
+      $pipe.Connect(5000)
+      Write-Host "atsvc pipe opened on #{target_host}: $($pipe.IsConnected)"
+      $pipe.Dispose()
+    name: powershell
     elevation_required: true
