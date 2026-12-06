@@ -1,0 +1,38 @@
+attack_technique: T1021
+display_name: "Remote Services"
+atomic_tests:
+- name: Remote AT Job Created With a UNC Target
+  auto_generated_guid: ae24fdef-40c1-4853-83c6-bdef6f231a1a
+  description: |
+    The legacy `at.exe` command schedules a job on a remote computer given as a UNC name (`at \\computer time command`) and is used for lateral movement.
+    The existing tests of other techniques run `at` against the local computer without a UNC name.
+    The test runs `at.exe` with the loopback UNC name `\\127.0.0.1` and a benign `cmd.exe` command that is scheduled for 23:59.
+    The job is created only if the legacy `AT` interface is enabled. If `at.exe` fails, the process creation event is still generated.
+    The cleanup command deletes the jobs.
+    Exercises the Sigma rule "Potential Lateral Movement Via Remote AT Job" (3a8a4ee7-a1f3-4ef3-9499-527b67be571e).
+  supported_platforms:
+  - windows
+  input_arguments:
+    target:
+      description: UNC name of the target computer, the loopback address by default.
+      type: string
+      default: \\127.0.0.1
+    run_time:
+      description: Time of the job.
+      type: string
+      default: "23:59"
+  dependency_executor_name: powershell
+  dependencies:
+  - description: |
+      at.exe must exist.
+    prereq_command: |
+      if (Test-Path "$env:SystemRoot\System32\at.exe") {exit 0} else {exit 1}
+    get_prereq_command: |
+      Write-Host "at.exe is not present on this build of Windows, the test cannot run."
+  executor:
+    command: |
+      at.exe #{target} #{run_time} cmd.exe /c echo AtomicTest
+    cleanup_command: |
+      at.exe #{target} /delete /yes >nul 2>&1
+    name: command_prompt
+    elevation_required: true
