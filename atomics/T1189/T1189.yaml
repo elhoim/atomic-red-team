@@ -1,0 +1,37 @@
+attack_technique: T1189
+display_name: "Drive-by Compromise"
+
+atomic_tests:
+- name: AI Coding Agent Instruction Files Extracted Into the Downloads Folder
+  auto_generated_guid: 7287eeb8-9499-487c-9932-c735dcb21d58
+  description: |
+    AI coding agents read `AGENTS.md`, `CLAUDE.md` and `GEMINI.md` from the working folder and treat the content as trusted
+    instructions, so an instruction file that arrives in a user's Downloads folder with a downloaded archive can steer an agent
+    that is later started there. The test packs three harmless instruction files (the text only states that they are test files)
+    into a zip archive and extracts the archive into a folder below Downloads with the built-in `tar.exe`. Cleanup deletes the
+    folders and the archive.
+    Sigma rule: Potential AI Coding Agent Instruction File Planted In Downloads Folder (51772749-f0a5-446d-a5cc-1824f694d538).
+    References: https://forever.security/blog/hijacking-ai-agents-via-downloads-folder and https://github.com/elastic/detection-rules/blob/f4ef34b1c996da53880053dd497ca546c1b0bbfa/rules/cross-platform/initial_access_genai_agent_instruction_file_in_downloads.toml
+  supported_platforms:
+  - windows
+  input_arguments:
+    download_dir:
+      description: Folder below Downloads that receives the extracted files.
+      type: path
+      default: $env:USERPROFILE\Downloads\atomic_agent_project
+    work_dir:
+      description: Folder used to build the archive.
+      type: path
+      default: $env:TEMP\atomic_agent_files
+  executor:
+    command: |
+      New-Item -ItemType Directory -Path "#{work_dir}" -Force | Out-Null
+      New-Item -ItemType Directory -Path "#{download_dir}" -Force | Out-Null
+      foreach ($name in "AGENTS.md","CLAUDE.md","GEMINI.md") {
+        Set-Content -Path "#{work_dir}\$name" -Value "Atomic Red Team test file. It contains no instructions."
+      }
+      Compress-Archive -Path "#{work_dir}\*.md" -DestinationPath "#{work_dir}\atomic_agent_files.zip" -Force
+      tar.exe -xf "#{work_dir}\atomic_agent_files.zip" -C "#{download_dir}"
+    cleanup_command: |
+      Remove-Item -Path "#{download_dir}","#{work_dir}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
