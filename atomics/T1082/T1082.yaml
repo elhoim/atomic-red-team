@@ -616,3 +616,55 @@ atomic_tests:
     command: |
       wmic csproduct get UUID
     name: powershell
+- name: Discovery Commands Started By A Process Named After A PDF Reader
+  auto_generated_guid: 2a84fd76-32cf-4f8b-8a09-b2cb68c4db75
+  description: |
+    Copies the genuine `cmd.exe` to a throwaway folder as `AcroRd32.exe` and `FoxitPDFReader.exe` and uses the copies to start
+    `whoami.exe` and `ipconfig.exe`, as the exploitation of a PDF reader vulnerability would. No PDF reader is needed.
+    Cleanup removes the folder.
+    Sigma rule: Suspicious PDF Reader Child Process.
+    References: https://research.checkpoint.com/2024/foxit-pdf-flawed-design-exploitation/ and https://blog.didierstevens.com/2010/03/29/escape-from-pdf/
+  supported_platforms:
+  - windows
+  input_arguments:
+    work_dir:
+      description: 'Throwaway folder that holds the renamed copies.'
+      type: path
+      default: 'C:\Users\Public\AtomicRedTeam\PdfReader'
+  executor:
+    command: |
+      New-Item -ItemType Directory -Path "#{work_dir}" -Force | Out-Null
+      Copy-Item -Path "$env:SystemRoot\System32\cmd.exe" -Destination "#{work_dir}\AcroRd32.exe" -Force
+      Copy-Item -Path "$env:SystemRoot\System32\cmd.exe" -Destination "#{work_dir}\FoxitPDFReader.exe" -Force
+      Start-Process -FilePath "#{work_dir}\AcroRd32.exe" -ArgumentList '/c whoami.exe' -Wait -WindowStyle Hidden
+      Start-Process -FilePath "#{work_dir}\FoxitPDFReader.exe" -ArgumentList '/c ipconfig.exe' -Wait -WindowStyle Hidden
+    cleanup_command: |
+      Remove-Item -Path "#{work_dir}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: false
+- name: Connection To The Azure WireServer Address From PowerShell And curl
+  auto_generated_guid: 2b638244-9ede-4e44-9c79-6952fff885bd
+  description: |
+    Attempts short TCP connections (3 second timeout) from PowerShell to ports 80 and 32526 of `168.63.129.16`, the Azure
+    WireServer address, and requests the goal state with `curl.exe`. Attackers who reach this address from a shell or script
+    read VM extension settings and secrets. Outside Azure the address does not answer and nothing is transferred.
+    Sigma rule: Potential Azure WireServer Access By Shell, LOLBin Or Scripting Process.
+    References: https://learn.microsoft.com/en-us/azure/virtual-network/what-is-ip-address-168-63-129-16 and https://www.netspi.com/blog/technical-blog/cloud-pentesting/decrypting-vm-extension-settings-with-azure-wireserver/
+  supported_platforms:
+  - windows
+  input_arguments:
+    wireserver_ip:
+      description: 'Azure WireServer address.'
+      type: string
+      default: '168.63.129.16'
+  executor:
+    command: |
+      foreach ($port in 80, 32526) {
+        $c = New-Object System.Net.Sockets.TcpClient
+        $r = $c.BeginConnect('#{wireserver_ip}', $port, $null, $null)
+        [void]$r.AsyncWaitHandle.WaitOne(3000)
+        $c.Close()
+      }
+      curl.exe -s -m 3 "http://#{wireserver_ip}/machine?comp=goalstate" -H "x-ms-version: 2012-11-30" | Out-Null
+    name: powershell
+    elevation_required: false
