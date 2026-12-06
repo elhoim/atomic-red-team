@@ -150,3 +150,99 @@ atomic_tests:
       reg delete "HKEY_CURRENT_USER\SOFTWARE\Classes\CLSID\{00000001-0000-0000-0000-0000FEEDACDC}" /f
       reg delete "HKEY_CURRENT_USER\SOFTWARE\Classes\CLSID\{97D47D56-3777-49FB-8E8F-90D7E30E1A1E}" /f
     name: powershell
+- name: COM Component Category Registration - IOfficeAntiVirus
+  auto_generated_guid: 22365db4-5fba-49c0-ac98-ed7b3703b301
+  description: |
+    Registers a COM class under the `IOfficeAntiVirus` component category (`{56FFCC30-D398-11D0-B2AE-00A0C908FA49}`) in the
+    current user's classes hive. Microsoft Office instantiates every class registered in this category when it opens a document
+    and starts a virus scan, which makes the category a persistence location for code that runs when Office starts.
+    The test only creates the category key below a made-up class id, nothing is loaded, and cleanup deletes the class key.
+    Sigma rule: IOfficeAntiVirus Component Category Registration (74b40abf-6dfa-40fb-bba2-aee0a1c1eef7).
+    References: https://www.hexacorn.com/blog/2018/08/04/beyond-good-ol-run-key-part-83/ and https://www.enhanceie.com/ie/IOfficeAntiVirusInCSharp.asp
+  supported_platforms:
+  - windows
+  input_arguments:
+    clsid:
+      description: Class id of the made-up COM class that receives the category key.
+      type: string
+      default: '{9B5D44A4-6E0A-4C84-9B8E-5F0D6E4A7C01}'
+  executor:
+    command: |
+      reg add "HKCU\Software\Classes\CLSID\#{clsid}\Implemented Categories\{56FFCC30-D398-11D0-B2AE-00A0C908FA49}" /f
+    cleanup_command: |
+      reg delete "HKCU\Software\Classes\CLSID\#{clsid}" /f >nul 2>&1
+    name: command_prompt
+- name: COM Component Category Registration - Explorer Band Objects
+  auto_generated_guid: a68020f5-b6b4-493e-991c-84d45831c4b0
+  description: |
+    Registers a COM class under the three Explorer band object component categories (`{00021492-0000-0000-C000-000000000046}`
+    Infoband, `{00021493-...}` vertical Explorer bar and `{00021494-...}` horizontal Explorer bar) in the current user's classes
+    hive. Explorer loads the classes registered in these categories into its address bar and Explorer bar areas.
+    The test only creates the three category keys below a made-up class id, nothing is loaded, and cleanup deletes the class key.
+    Sigma rule: Explorer Band Object Component Category Registration (78dbcda0-3531-4188-9455-91b879b133d2).
+    References: https://www.hexacorn.com/blog/2017/12/30/beyond-good-ol-run-key-part-70/ and https://learn.microsoft.com/en-us/windows/win32/shell/band-objects
+  supported_platforms:
+  - windows
+  input_arguments:
+    clsid:
+      description: Class id of the made-up COM class that receives the category keys.
+      type: string
+      default: '{3C7A1E52-8D4B-4F6A-A1B9-2E5C8D0F7B13}'
+  executor:
+    command: |
+      foreach ($category in "{00021492-0000-0000-C000-000000000046}","{00021493-0000-0000-C000-000000000046}","{00021494-0000-0000-C000-000000000046}") {
+        New-Item -Path "HKCU:\Software\Classes\CLSID\#{clsid}\Implemented Categories\$category" -Force | Out-Null
+      }
+    cleanup_command: |
+      Remove-Item -Path "HKCU:\Software\Classes\CLSID\#{clsid}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+- name: COM Hijacking - Explorer Open New Window Handler
+  auto_generated_guid: 7b08fc32-da71-480a-816c-76db30d17d0f
+  description: |
+    Sets the default value of `HKCU\Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow\command`,
+    the handler that Explorer runs for the "Open in new window" verb of the This PC and folder shell objects. A value in the
+    user's hive takes precedence over the machine registration, so the registered command runs whenever the verb is used.
+    The command written by this test is a harmless `cmd.exe /c exit`, and cleanup deletes the whole class key.
+    Sigma rule: Suspicious Explorer Open New Window Handler Modification (b9bd606f-92e6-4cdb-aa07-de643e09eea1).
+    References: https://www.hexacorn.com/blog/2017/12/08/beyond-good-ol-run-key-part-68/
+  supported_platforms:
+  - windows
+  input_arguments:
+    handler_command:
+      description: Command stored as the open new window handler.
+      type: string
+      default: C:\Windows\System32\cmd.exe /c exit
+  executor:
+    command: |
+      reg add "HKCU\Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow\command" /ve /t REG_SZ /d "#{handler_command}" /f
+    cleanup_command: |
+      reg delete "HKCU\Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}" /f >nul 2>&1
+    name: command_prompt
+- name: COM Hijacking - Script Debugger Components
+  auto_generated_guid: ef3abb9a-f0f8-4c7b-a332-51e164bad707
+  description: |
+    Registers a library and a local server for two Script Debugger COM classes in the current user's classes hive
+    (`{78A51822-51F4-11D0-8F20-00805F2CD064}` InprocServer32 and `{834128A2-51F4-11D0-8F20-00805F2CD064}` LocalServer32).
+    The classes are instantiated by script hosts when script debugging is on, and a value in the user's hive takes precedence
+    over the machine registration. The registered paths do not exist, so nothing is ever loaded, and cleanup deletes both class keys.
+    Sigma rule: Potential COM Hijacking Of Script Debugger Components (5c6e5e27-ce95-425d-b937-07cb30241b5f).
+    References: https://www.hexacorn.com/blog/2013/09/19/beyond-good-ol-run-key-part-4/
+  supported_platforms:
+  - windows
+  input_arguments:
+    inproc_path:
+      description: Path registered as the in-process server (the file does not exist).
+      type: path
+      default: C:\Users\Public\atomic_debugger.dll
+    local_path:
+      description: Path registered as the local server (the file does not exist).
+      type: path
+      default: C:\Users\Public\atomic_debugger.exe
+  executor:
+    command: |
+      reg add "HKCU\Software\Classes\CLSID\{78A51822-51F4-11D0-8F20-00805F2CD064}\InprocServer32" /ve /t REG_SZ /d "#{inproc_path}" /f
+      reg add "HKCU\Software\Classes\CLSID\{834128A2-51F4-11D0-8F20-00805F2CD064}\LocalServer32" /ve /t REG_SZ /d "#{local_path}" /f
+    cleanup_command: |
+      reg delete "HKCU\Software\Classes\CLSID\{78A51822-51F4-11D0-8F20-00805F2CD064}" /f >nul 2>&1
+      reg delete "HKCU\Software\Classes\CLSID\{834128A2-51F4-11D0-8F20-00805F2CD064}" /f >nul 2>&1
+    name: command_prompt
