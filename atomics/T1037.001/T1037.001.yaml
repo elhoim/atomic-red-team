@@ -34,6 +34,7 @@ atomic_tests:
     The directory is created when it does not exist (it normally exists on domain controllers only) and removed by the cleanup only when the test created it.
     The batch file only contains a comment.
     Sigma rule exercised: Potential Persistence Via File Creation In Local Logon Script Directory (file_event_win_logon_script_repl_import_scripts).
+    References: https://www.hexacorn.com/blog/2016/05/27/beyond-good-ol-run-key-part-38/ and https://learn.microsoft.com/en-us/troubleshoot/windows-server/user-profiles-and-logon/assign-logon-script-profile-local-user
   supported_platforms:
   - windows
   input_arguments:
