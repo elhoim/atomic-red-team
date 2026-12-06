@@ -28,6 +28,7 @@ atomic_tests:
     so the CA permissions are not changed, and the CA logs the configuration entry change (event 4891).
     Requires a local CA, "Audit Certification Services" and `CA\AuditFilter` 127 (set by the prerequisites, the CA service is restarted once when the filter changes), and a CA administrator.
     Sigma rule exercised: Potential ADCS Certification Authority Permission Abuse (win_security_adcs_ca_security_permissions_changed, event 4891 branch; event 4882 is produced by changing the permissions in the certsrv.msc Security tab).
+    References: https://www.specterops.io/assets/resources/Certified_Pre-Owned.pdf and https://www.hackingarticles.in/adcs-esc7-vulnerable-certificate-authority-access-control/
   supported_platforms:
   - windows
   dependency_executor_name: powershell
@@ -69,6 +70,7 @@ atomic_tests:
     when the template and the CA allow the attribute, the issuance (4887). A denied request is still logged. The request files and the pending request in the user store are removed by the cleanup.
     Requires a local CA with "Audit Certification Services" and `CA\AuditFilter` 127 (set by the prerequisites).
     Sigma rule exercised: Suspicious ADCS Certificate Request With Subject Alternative Name Request Attribute (win_security_adcs_cert_request_with_san_attribute).
+    References: https://www.specterops.io/assets/resources/Certified_Pre-Owned.pdf and https://www.hackingarticles.in/esc6-editf_attributesubjectaltname2/
   supported_platforms:
   - windows
   input_arguments:
@@ -137,6 +139,7 @@ atomic_tests:
     The OID is not referenced by any certificate template, so no certificate can use it. Cleanup removes the OID object and the group.
     Requires an Enterprise Admin on a domain controller, "Audit Directory Service Changes" and a SACL on the OID container (set by the prerequisites).
     Sigma rule exercised: Suspicious ADCS Issuance Policy Linked To Group (win_security_adcs_issuance_policy_group_link).
+    References: https://specterops.io/blog/2024/02/14/adcs-esc13-abuse-technique/ and https://worknest.com/blog/abusing-esc13-from-linux
   supported_platforms:
   - windows
   input_arguments:
@@ -219,6 +222,7 @@ atomic_tests:
     The NTAuthCertificates object is not touched.
     Requires an Enterprise Admin on a domain controller, "Audit Directory Service Changes" and a SACL auditing Write Property and Write DACL on `CN=Public Key Services` (set by the prerequisites).
     Sigma rule exercised: Potential ADCS PKI Container Permission Or NTAuthCertificates Tampering (win_security_adcs_pki_container_modification, nTSecurityDescriptor branch).
+    References: https://specterops.io/blog/2023/05/16/from-da-to-ea-with-esc5/ and https://www.specterops.io/assets/resources/Certified_Pre-Owned.pdf
   supported_platforms:
   - windows
   input_arguments:
@@ -298,6 +302,7 @@ atomic_tests:
     The two attribute writes are also template security attribute changes.
     Requires an Enterprise Admin on a domain controller, "Audit Directory Service Changes" and a SACL on the Certificate Templates container (set by the prerequisites). The CA events 4898/4899 are not produced because the template is never loaded by a CA.
     Sigma rules exercised: Potential Vulnerable ADCS Certificate Template With Any Purpose EKU (win_security_adcs_template_any_purpose_eku, event 5136 branch) and Potential ADCS Certificate Template Tampering (win_security_adcs_template_object_modified).
+    References: https://www.specterops.io/assets/resources/Certified_Pre-Owned.pdf and https://www.blackhillsinfosec.com/abusing-active-directory-certificate-services-part-4
   supported_platforms:
   - windows
   input_arguments:
@@ -379,6 +384,7 @@ atomic_tests:
     The test clones the built-in `User` template into a throwaway template object that is not published on any CA (so no certificate can ever be requested from it), adds the EKU and deletes the object in the cleanup.
     Requires an Enterprise Admin on a domain controller, "Audit Directory Service Changes" and a SACL on the Certificate Templates container (set by the prerequisites). The CA events 4898/4899 are not produced because the template is never loaded by a CA.
     Sigma rules exercised: Potential Vulnerable ADCS Certificate Template With Certificate Request Agent EKU (win_security_adcs_template_enrollment_agent_eku, event 5136 branch) and Potential ADCS Certificate Template Tampering (win_security_adcs_template_object_modified).
+    References: https://www.specterops.io/assets/resources/Certified_Pre-Owned.pdf and https://www.hackingarticles.in/adcs-esc3-enrollment-agent-template/
   supported_platforms:
   - windows
   input_arguments:
@@ -461,6 +467,7 @@ atomic_tests:
     The values are written to the CA registry key only: the CA service is not restarted and reads these flags at start, so the CA is never weakened in practice.
     The cleanup repeats the reverts, in case a step failed in the middle. The test is only meaningful on a CA, the process creation events fire on any host that has certutil.
     Sigma rules exercised: Suspicious ADCS CA Configuration Weakened Via Certutil.EXE (proc_creation_win_certutil_adcs_insecure_ca_config) and Potential ADCS CA Security Configuration Tampering (registry_set_adcs_ca_policy_flags_modified).
+    References: https://www.hackingarticles.in/esc6-editf_attributesubjectaltname2/ and https://www.specterops.io/assets/resources/Certified_Pre-Owned.pdf
   supported_platforms:
   - windows
   dependency_executor_name: powershell
