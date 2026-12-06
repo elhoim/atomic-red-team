@@ -60,3 +60,30 @@ atomic_tests:
        echo "" | "#{plink_file}" "#{vm_host}" -ssh  -l "#{vm_user}" -pw "#{vm_pass}" -m "#{vib_remove}"
     name: command_prompt
     elevation_required: false
+- name: DLL Created in a DotLocal Redirection Folder
+  auto_generated_guid: dc2fb85a-f483-4c37-9af4-8195f0d75c5e
+  description: |
+    DotLocal DLL redirection makes the Windows loader take DLLs from a `<application>.exe.local` folder next to the executable
+    in preference to the system ones. The test creates such a folder and copies the genuine, signed `version.dll` into it, so
+    that a DLL is created below a `.exe.local` folder. The folder is not next to a real executable, nothing is redirected,
+    and cleanup deletes it.
+    Sigma rule: Potential DLL Search Order Hijacking Via DotLocal Redirection Folder (47d8abb5-d76c-449b-bf2a-998a1dec37d9).
+    References: https://learn.microsoft.com/en-us/windows/win32/dlls/dynamic-link-library-redirection and https://www.hexacorn.com/blog/2015/01/09/beyond-good-ol-run-key-part-23/
+  supported_platforms:
+  - windows
+  input_arguments:
+    local_dir:
+      description: DotLocal folder that receives the DLL.
+      type: path
+      default: $env:TEMP\atomicredteam.exe.local
+    source_dll:
+      description: Harmless signed library that is copied into the folder.
+      type: path
+      default: C:\Windows\System32\version.dll
+  executor:
+    command: |
+      New-Item -ItemType Directory -Path "#{local_dir}" -Force | Out-Null
+      Copy-Item -Path "#{source_dll}" -Destination "#{local_dir}\version.dll" -Force
+    cleanup_command: |
+      Remove-Item -Path "#{local_dir}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
