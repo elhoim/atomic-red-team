@@ -20,3 +20,475 @@ atomic_tests:
       $exfilpath="$env:PUBLIC\T1649\certs"
       Remove-Item $(split-path $exfilpath) -Recurse -Force -ErrorAction Ignore
     name: powershell
+- name: CA Security Configuration Entry Rewritten Through ICertAdmin2 SetConfigEntry
+  auto_generated_guid: 83d94571-f259-4776-9881-a7615a10b7ea
+  description: |
+    Rewrites the `Security` configuration entry (the CA permissions descriptor, abused in ESC7 to grant "Manage CA" or "Manage Certificates") of the local Certification Authority through the
+    `CertificateAuthority.Admin` COM object (`ICertAdmin2::SetConfigEntry`), which is what scripted tools do. The test reads the current descriptor and writes the same value back,
+    so the CA permissions are not changed, and the CA logs the configuration entry change (event 4891).
+    Requires a local CA, "Audit Certification Services" and `CA\AuditFilter` 127 (set by the prerequisites, the CA service is restarted once when the filter changes), and a CA administrator.
+    Sigma rule exercised: Potential ADCS Certification Authority Permission Abuse (win_security_adcs_ca_security_permissions_changed, event 4891 branch; event 4882 is produced by changing the permissions in the certsrv.msc Security tab).
+  supported_platforms:
+  - windows
+  dependency_executor_name: powershell
+  dependencies:
+  - description: |
+      An Enterprise or Standalone CA (Certificate Services service certsvc) must run on this host
+    prereq_command: |
+      if ((Get-Service -Name certsvc -ErrorAction SilentlyContinue).Status -eq 'Running') { exit 0 } else { exit 1 }
+    get_prereq_command: |
+      Write-Host "Install the AD CS Certification Authority role (Install-WindowsFeature ADCS-Cert-Authority; Install-AdcsCertificationAuthority) on this host, it cannot be done automatically."
+  - description: |
+      The advanced audit policy subcategory "Certification Services" must audit successful events
+    prereq_command: |
+      if ((auditpol /get /subcategory:"Certification Services") -match "Success") { exit 0 } else { exit 1 }
+    get_prereq_command: |
+      auditpol /set /subcategory:"Certification Services" /success:enable
+  - description: |
+      The CA audit filter must log all Certification Services events (CA\AuditFilter = 127)
+    prereq_command: |
+      if ((certutil -getreg CA\AuditFilter | Out-String) -match '= 7f|\(127\)') { exit 0 } else { exit 1 }
+    get_prereq_command: |
+      certutil -setreg CA\AuditFilter 127
+      Restart-Service certsvc
+  executor:
+    command: |
+      $caName = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\CertSvc\Configuration").Active
+      $config = "$env:COMPUTERNAME\$caName"
+      $admin = New-Object -ComObject CertificateAuthority.Admin
+      $value = $admin.GetConfigEntry($config, "", "Security")
+      $admin.SetConfigEntry($config, "", "Security", $value)
+      Write-Host "Security entry of $config rewritten with its current value"
+    name: powershell
+    elevation_required: true
+- name: ADCS Certificate Request With a SAN Attribute (certreq -attrib)
+  auto_generated_guid: 12fe8b00-9216-4e3e-bccc-61e646974d75
+  description: |
+    Creates a certificate request and submits it to the local CA with a Subject Alternative Name request attribute (`certreq -submit -attrib "CertificateTemplate:User\nSAN:upn=..."`),
+    the ESC1 and ESC6 technique that lets a requester choose the identity of the certificate. The UPN is a benign non-privileged one in a reserved domain. The CA logs the request (event 4886) and,
+    when the template and the CA allow the attribute, the issuance (4887). A denied request is still logged. The request files and the pending request in the user store are removed by the cleanup.
+    Requires a local CA with "Audit Certification Services" and `CA\AuditFilter` 127 (set by the prerequisites).
+    Sigma rule exercised: Suspicious ADCS Certificate Request With Subject Alternative Name Request Attribute (win_security_adcs_cert_request_with_san_attribute).
+  supported_platforms:
+  - windows
+  input_arguments:
+    template:
+      description: "Certificate template requested"
+      type: string
+      default: "User"
+    san_upn:
+      description: "UPN placed in the SAN request attribute"
+      type: string
+      default: "atomic.san@atomic.invalid"
+    subject_cn:
+      description: "Subject common name of the request"
+      type: string
+      default: "AtomicSanRequest"
+    work_dir:
+      description: "Directory for the request files"
+      type: path
+      default: "$env:TEMP\\T1649_san"
+  dependency_executor_name: powershell
+  dependencies:
+  - description: |
+      An Enterprise or Standalone CA (Certificate Services service certsvc) must run on this host
+    prereq_command: |
+      if ((Get-Service -Name certsvc -ErrorAction SilentlyContinue).Status -eq 'Running') { exit 0 } else { exit 1 }
+    get_prereq_command: |
+      Write-Host "Install the AD CS Certification Authority role (Install-WindowsFeature ADCS-Cert-Authority; Install-AdcsCertificationAuthority) on this host, it cannot be done automatically."
+  - description: |
+      The advanced audit policy subcategory "Certification Services" must audit successful events
+    prereq_command: |
+      if ((auditpol /get /subcategory:"Certification Services") -match "Success") { exit 0 } else { exit 1 }
+    get_prereq_command: |
+      auditpol /set /subcategory:"Certification Services" /success:enable
+  - description: |
+      The CA audit filter must log all Certification Services events (CA\AuditFilter = 127)
+    prereq_command: |
+      if ((certutil -getreg CA\AuditFilter | Out-String) -match '= 7f|\(127\)') { exit 0 } else { exit 1 }
+    get_prereq_command: |
+      certutil -setreg CA\AuditFilter 127
+      Restart-Service certsvc
+  executor:
+    command: |
+      $caName = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\CertSvc\Configuration").Active
+      $config = "$env:COMPUTERNAME\$caName"
+      New-Item -ItemType Directory -Path "#{work_dir}" -Force | Out-Null
+      @"
+      [NewRequest]
+      Subject = "CN=#{subject_cn}"
+      KeyLength = 2048
+      Exportable = FALSE
+      MachineKeySet = FALSE
+      RequestType = PKCS10
+      "@ | Set-Content -Path "#{work_dir}\request.inf"
+      certreq.exe -new -q "#{work_dir}\request.inf" "#{work_dir}\request.req"
+      certreq.exe -submit -q -config "$config" -attrib "CertificateTemplate:#{template}\nSAN:upn=#{san_upn}" "#{work_dir}\request.req" "#{work_dir}\response.cer"
+    cleanup_command: |
+      Remove-Item -Path "#{work_dir}" -Recurse -Force -ErrorAction Ignore
+      Get-ChildItem Cert:\CurrentUser\REQUEST -ErrorAction Ignore | Where-Object { $_.Subject -eq "CN=#{subject_cn}" } | Remove-Item -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: false
+- name: Issuance Policy OID Linked to a Group (msDS-OIDToGroupLink)
+  auto_generated_guid: 957a3d42-06f3-427d-a6c8-3d8eaed933d6
+  description: |
+    Links an issuance policy OID object to a universal security group through `msDS-OIDToGroupLink` (ESC13): certificates issued with that policy then add the group to the Kerberos ticket of the holder.
+    The test creates an empty throwaway universal group, a throwaway `msPKI-Enterprise-Oid` object with a random issuance policy OID in `CN=OID,CN=Public Key Services` and sets the link.
+    The OID is not referenced by any certificate template, so no certificate can use it. Cleanup removes the OID object and the group.
+    Requires an Enterprise Admin on a domain controller, "Audit Directory Service Changes" and a SACL on the OID container (set by the prerequisites).
+    Sigma rule exercised: Suspicious ADCS Issuance Policy Linked To Group (win_security_adcs_issuance_policy_group_link).
+  supported_platforms:
+  - windows
+  input_arguments:
+    group_name:
+      description: "Throwaway empty universal group linked to the OID"
+      type: string
+      default: "atomic-oidgroup"
+    oid_name:
+      description: "Name of the throwaway issuance policy object"
+      type: string
+      default: "atomic-issuance-policy"
+  dependency_executor_name: powershell
+  dependencies:
+  - description: |
+      PowerShell module ActiveDirectory and an Active Directory domain reachable from this host (run on a domain controller as a Domain Admin)
+    prereq_command: |
+      Try {
+        Import-Module ActiveDirectory -ErrorAction Stop | Out-Null
+        Get-ADDomain -ErrorAction Stop | Out-Null
+        exit 0
+      } Catch {
+        exit 1
+      }
+    get_prereq_command: |
+      if ((Get-CimInstance -ClassName Win32_OperatingSystem).ProductType -eq 1) {
+        Add-WindowsCapability -Name (Get-WindowsCapability -Name RSAT.ActiveDirectory.DS* -Online).Name -Online
+      } else {
+        Install-WindowsFeature RSAT-AD-PowerShell
+      }
+      Write-Host "An Active Directory domain and Domain Admin rights are also required, this cannot be installed automatically."
+  - description: |
+      The advanced audit policy subcategory "Directory Service Changes" must audit successful events
+    prereq_command: |
+      if ((auditpol /get /subcategory:"Directory Service Changes") -match "Success") { exit 0 } else { exit 1 }
+    get_prereq_command: |
+      auditpol /set /subcategory:"Directory Service Changes" /success:enable
+  - description: |
+      An auditing SACL (Everyone, Success, WriteProperty, this object and all descendants) must exist on the CN=OID,CN=Public Key Services container of the configuration partition (the issuance policy objects inherit the rule), so that the Directory Service Changes or Access events are generated
+    prereq_command: |
+      Import-Module ActiveDirectory
+      $domainDn = (Get-ADDomain).DistinguishedName
+      $cfgDn = (Get-ADRootDSE).configurationNamingContext
+      $dn = "CN=OID,CN=Public Key Services,CN=Services,$cfgDn"
+      $acl = Get-Acl -Path "AD:\$dn" -Audit
+      $found = $acl.GetAuditRules($true, $false, [System.Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq "S-1-1-0" -and (([int]$_.ActiveDirectoryRights -band 32) -eq 32) -and ($_.AuditFlags -match "Success") }
+      if ($found) { exit 0 } else { exit 1 }
+    get_prereq_command: |
+      Import-Module ActiveDirectory
+      $domainDn = (Get-ADDomain).DistinguishedName
+      $cfgDn = (Get-ADRootDSE).configurationNamingContext
+      $dn = "CN=OID,CN=Public Key Services,CN=Services,$cfgDn"
+      $acl = Get-Acl -Path "AD:\$dn" -Audit
+      $rule = New-Object System.DirectoryServices.ActiveDirectoryAuditRule([System.Security.Principal.SecurityIdentifier]"S-1-1-0", "WriteProperty", "Success", "All")
+      $acl.AddAuditRule($rule)
+      Set-Acl -Path "AD:\$dn" -AclObject $acl
+  executor:
+    command: |
+      Import-Module ActiveDirectory
+      $domainDn = (Get-ADDomain).DistinguishedName
+      $cfgDn = (Get-ADRootDSE).configurationNamingContext
+      $oidContainer = "CN=OID,CN=Public Key Services,CN=Services,$cfgDn"
+      New-ADGroup -Name "#{group_name}" -SamAccountName "#{group_name}" -GroupScope Universal -GroupCategory Security -Path "CN=Users,$domainDn"
+      $groupDn = (Get-ADGroup -Identity "#{group_name}").DistinguishedName
+      $oid = "1.3.6.1.4.1.311.21.8." + ((1..6 | ForEach-Object { Get-Random -Minimum 1000000 -Maximum 99999999 }) -join ".") + ".1.1"
+      New-ADObject -Name "#{oid_name}" -Type "msPKI-Enterprise-Oid" -Path $oidContainer -OtherAttributes @{ "msPKI-Cert-Template-OID" = $oid; "displayName" = "#{oid_name}"; "flags" = 2 }
+      Set-ADObject -Identity "CN=#{oid_name},$oidContainer" -Add @{ "msDS-OIDToGroupLink" = $groupDn }
+    cleanup_command: |
+      Import-Module ActiveDirectory
+      $domainDn = (Get-ADDomain).DistinguishedName
+      $cfgDn = (Get-ADRootDSE).configurationNamingContext
+      Remove-ADObject -Identity "CN=#{oid_name},CN=OID,CN=Public Key Services,CN=Services,$cfgDn" -Confirm:$false -ErrorAction Ignore
+      Remove-ADGroup -Identity "#{group_name}" -Confirm:$false -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
+- name: ADCS PKI Container Object Permissions Modified
+  auto_generated_guid: 61f3ac38-9d85-4a30-962d-f45717f3bd22
+  description: |
+    Changes the permissions (`nTSecurityDescriptor`) of an object under `CN=Public Key Services,CN=Services,CN=Configuration`, the container tree that holds the templates, OIDs, the enrollment services and the NTAuth store
+    (ESC5). To stay harmless the test creates a throwaway `container` object in `CN=Public Key Services`, adds a read access control entry for Domain Users to it and removes the container in the cleanup.
+    The NTAuthCertificates object is not touched.
+    Requires an Enterprise Admin on a domain controller, "Audit Directory Service Changes" and a SACL auditing Write Property and Write DACL on `CN=Public Key Services` (set by the prerequisites).
+    Sigma rule exercised: Potential ADCS PKI Container Permission Or NTAuthCertificates Tampering (win_security_adcs_pki_container_modification, nTSecurityDescriptor branch).
+  supported_platforms:
+  - windows
+  input_arguments:
+    container_name:
+      description: "Name of the throwaway container"
+      type: string
+      default: "AtomicPkiContainer"
+  dependency_executor_name: powershell
+  dependencies:
+  - description: |
+      PowerShell module ActiveDirectory and an Active Directory domain reachable from this host (run on a domain controller as a Domain Admin)
+    prereq_command: |
+      Try {
+        Import-Module ActiveDirectory -ErrorAction Stop | Out-Null
+        Get-ADDomain -ErrorAction Stop | Out-Null
+        exit 0
+      } Catch {
+        exit 1
+      }
+    get_prereq_command: |
+      if ((Get-CimInstance -ClassName Win32_OperatingSystem).ProductType -eq 1) {
+        Add-WindowsCapability -Name (Get-WindowsCapability -Name RSAT.ActiveDirectory.DS* -Online).Name -Online
+      } else {
+        Install-WindowsFeature RSAT-AD-PowerShell
+      }
+      Write-Host "An Active Directory domain and Domain Admin rights are also required, this cannot be installed automatically."
+  - description: |
+      The advanced audit policy subcategory "Directory Service Changes" must audit successful events
+    prereq_command: |
+      if ((auditpol /get /subcategory:"Directory Service Changes") -match "Success") { exit 0 } else { exit 1 }
+    get_prereq_command: |
+      auditpol /set /subcategory:"Directory Service Changes" /success:enable
+  - description: |
+      An auditing SACL (Everyone, Success, WriteProperty, WriteDacl, this object and all descendants) must exist on the CN=Public Key Services container of the configuration partition (the child objects inherit the rule), so that the Directory Service Changes or Access events are generated
+    prereq_command: |
+      Import-Module ActiveDirectory
+      $domainDn = (Get-ADDomain).DistinguishedName
+      $cfgDn = (Get-ADRootDSE).configurationNamingContext
+      $dn = "CN=Public Key Services,CN=Services,$cfgDn"
+      $acl = Get-Acl -Path "AD:\$dn" -Audit
+      $found = $acl.GetAuditRules($true, $false, [System.Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq "S-1-1-0" -and (([int]$_.ActiveDirectoryRights -band 262176) -eq 262176) -and ($_.AuditFlags -match "Success") }
+      if ($found) { exit 0 } else { exit 1 }
+    get_prereq_command: |
+      Import-Module ActiveDirectory
+      $domainDn = (Get-ADDomain).DistinguishedName
+      $cfgDn = (Get-ADRootDSE).configurationNamingContext
+      $dn = "CN=Public Key Services,CN=Services,$cfgDn"
+      $acl = Get-Acl -Path "AD:\$dn" -Audit
+      $rule = New-Object System.DirectoryServices.ActiveDirectoryAuditRule([System.Security.Principal.SecurityIdentifier]"S-1-1-0", "WriteProperty, WriteDacl", "Success", "All")
+      $acl.AddAuditRule($rule)
+      Set-Acl -Path "AD:\$dn" -AclObject $acl
+  executor:
+    command: |
+      Import-Module ActiveDirectory
+      $domainDn = (Get-ADDomain).DistinguishedName
+      $cfgDn = (Get-ADRootDSE).configurationNamingContext
+      $pks = "CN=Public Key Services,CN=Services,$cfgDn"
+      New-ADObject -Name "#{container_name}" -Type container -Path $pks
+      $path = "AD:\CN=#{container_name},$pks"
+      $acl = Get-Acl -Path $path
+      $sid = (New-Object System.Security.Principal.NTAccount((Get-ADDomain).NetBIOSName, "Domain Users")).Translate([System.Security.Principal.SecurityIdentifier])
+      $ace = New-Object System.DirectoryServices.ActiveDirectoryAccessRule($sid, "ReadProperty", "Allow")
+      $acl.AddAccessRule($ace)
+      Set-Acl -Path $path -AclObject $acl
+    cleanup_command: |
+      Import-Module ActiveDirectory
+      $domainDn = (Get-ADDomain).DistinguishedName
+      $cfgDn = (Get-ADRootDSE).configurationNamingContext
+      Remove-ADObject -Identity "CN=#{container_name},CN=Public Key Services,CN=Services,$cfgDn" -Confirm:$false -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
+- name: ADCS Certificate Template Any Purpose EKU Added (ESC2)
+  auto_generated_guid: af557906-f4f8-4b65-b115-c53f9a51748d
+  description: |
+    Adds the Any Purpose EKU (`2.5.29.37.0`) to the `pKIExtendedKeyUsage` and `msPKI-Certificate-Application-Policy` attributes of a certificate template, the ESC2 misconfiguration.
+    The test clones the built-in `User` template into a throwaway template object that is not published on any CA (so no certificate can ever be requested from it), adds the EKU and deletes the object in the cleanup.
+    The two attribute writes are also template security attribute changes.
+    Requires an Enterprise Admin on a domain controller, "Audit Directory Service Changes" and a SACL on the Certificate Templates container (set by the prerequisites). The CA events 4898/4899 are not produced because the template is never loaded by a CA.
+    Sigma rules exercised: Potential Vulnerable ADCS Certificate Template With Any Purpose EKU (win_security_adcs_template_any_purpose_eku, event 5136 branch) and Potential ADCS Certificate Template Tampering (win_security_adcs_template_object_modified).
+  supported_platforms:
+  - windows
+  input_arguments:
+    template_name:
+      description: "Name of the throwaway template object"
+      type: string
+      default: "AtomicAnyPurposeTemplate"
+  dependency_executor_name: powershell
+  dependencies:
+  - description: |
+      PowerShell module ActiveDirectory and an Active Directory domain reachable from this host (run on a domain controller as a Domain Admin)
+    prereq_command: |
+      Try {
+        Import-Module ActiveDirectory -ErrorAction Stop | Out-Null
+        Get-ADDomain -ErrorAction Stop | Out-Null
+        exit 0
+      } Catch {
+        exit 1
+      }
+    get_prereq_command: |
+      if ((Get-CimInstance -ClassName Win32_OperatingSystem).ProductType -eq 1) {
+        Add-WindowsCapability -Name (Get-WindowsCapability -Name RSAT.ActiveDirectory.DS* -Online).Name -Online
+      } else {
+        Install-WindowsFeature RSAT-AD-PowerShell
+      }
+      Write-Host "An Active Directory domain and Domain Admin rights are also required, this cannot be installed automatically."
+  - description: |
+      The advanced audit policy subcategory "Directory Service Changes" must audit successful events
+    prereq_command: |
+      if ((auditpol /get /subcategory:"Directory Service Changes") -match "Success") { exit 0 } else { exit 1 }
+    get_prereq_command: |
+      auditpol /set /subcategory:"Directory Service Changes" /success:enable
+  - description: |
+      An auditing SACL (Everyone, Success, WriteProperty, this object and all descendants) must exist on the CN=Certificate Templates,CN=Public Key Services container of the configuration partition (the templates inherit the rule), so that the Directory Service Changes or Access events are generated
+    prereq_command: |
+      Import-Module ActiveDirectory
+      $domainDn = (Get-ADDomain).DistinguishedName
+      $cfgDn = (Get-ADRootDSE).configurationNamingContext
+      $dn = "CN=Certificate Templates,CN=Public Key Services,CN=Services,$cfgDn"
+      $acl = Get-Acl -Path "AD:\$dn" -Audit
+      $found = $acl.GetAuditRules($true, $false, [System.Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq "S-1-1-0" -and (([int]$_.ActiveDirectoryRights -band 32) -eq 32) -and ($_.AuditFlags -match "Success") }
+      if ($found) { exit 0 } else { exit 1 }
+    get_prereq_command: |
+      Import-Module ActiveDirectory
+      $domainDn = (Get-ADDomain).DistinguishedName
+      $cfgDn = (Get-ADRootDSE).configurationNamingContext
+      $dn = "CN=Certificate Templates,CN=Public Key Services,CN=Services,$cfgDn"
+      $acl = Get-Acl -Path "AD:\$dn" -Audit
+      $rule = New-Object System.DirectoryServices.ActiveDirectoryAuditRule([System.Security.Principal.SecurityIdentifier]"S-1-1-0", "WriteProperty", "Success", "All")
+      $acl.AddAuditRule($rule)
+      Set-Acl -Path "AD:\$dn" -AclObject $acl
+  executor:
+    command: |
+      Import-Module ActiveDirectory
+      $domainDn = (Get-ADDomain).DistinguishedName
+      $cfgDn = (Get-ADRootDSE).configurationNamingContext
+      $tplContainer = "CN=Certificate Templates,CN=Public Key Services,CN=Services,$cfgDn"
+      $src = Get-ADObject -Identity "CN=User,$tplContainer" -Properties *
+      $attrs = @{}
+      foreach ($a in 'flags', 'revision', 'pKIDefaultKeySpec', 'pKIKeyUsage', 'pKIMaxIssuingDepth', 'pKICriticalExtensions', 'pKIExpirationPeriod', 'pKIOverlapPeriod', 'pKIExtendedKeyUsage', 'pKIDefaultCSPs', 'msPKI-RA-Signature', 'msPKI-Enrollment-Flag', 'msPKI-Private-Key-Flag', 'msPKI-Certificate-Name-Flag', 'msPKI-Minimal-Key-Size', 'msPKI-Template-Schema-Version', 'msPKI-Template-Minor-Revision', 'msPKI-Certificate-Application-Policy') {
+        if ($null -ne $src.$a) { $attrs[$a] = $src.$a }
+      }
+      $attrs['displayName'] = "#{template_name}"
+      $attrs['msPKI-Cert-Template-OID'] = "1.3.6.1.4.1.311.21.8." + ((1..6 | ForEach-Object { Get-Random -Minimum 1000000 -Maximum 99999999 }) -join ".") + ".1.1"
+      New-ADObject -Name "#{template_name}" -Type pKICertificateTemplate -Path $tplContainer -OtherAttributes $attrs
+      $tpl = "CN=#{template_name},$tplContainer"
+      Set-ADObject -Identity $tpl -Add @{ "pKIExtendedKeyUsage" = "2.5.29.37.0"; "msPKI-Certificate-Application-Policy" = "2.5.29.37.0" }
+    cleanup_command: |
+      Import-Module ActiveDirectory
+      $domainDn = (Get-ADDomain).DistinguishedName
+      $cfgDn = (Get-ADRootDSE).configurationNamingContext
+      Remove-ADObject -Identity "CN=#{template_name},CN=Certificate Templates,CN=Public Key Services,CN=Services,$cfgDn" -Confirm:$false -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
+- name: ADCS Certificate Template Certificate Request Agent EKU Added (ESC3)
+  auto_generated_guid: dd3c0c82-8f40-4a27-bc31-ff0772b62769
+  description: |
+    Adds the Certificate Request Agent EKU (`1.3.6.1.4.1.311.20.2.1`) to the `pKIExtendedKeyUsage` and `msPKI-Certificate-Application-Policy` attributes of a certificate template, the ESC3 misconfiguration.
+    The test clones the built-in `User` template into a throwaway template object that is not published on any CA (so no certificate can ever be requested from it), adds the EKU and deletes the object in the cleanup.
+    Requires an Enterprise Admin on a domain controller, "Audit Directory Service Changes" and a SACL on the Certificate Templates container (set by the prerequisites). The CA events 4898/4899 are not produced because the template is never loaded by a CA.
+    Sigma rules exercised: Potential Vulnerable ADCS Certificate Template With Certificate Request Agent EKU (win_security_adcs_template_enrollment_agent_eku, event 5136 branch) and Potential ADCS Certificate Template Tampering (win_security_adcs_template_object_modified).
+  supported_platforms:
+  - windows
+  input_arguments:
+    template_name:
+      description: "Name of the throwaway template object"
+      type: string
+      default: "AtomicEnrollAgentTemplate"
+  dependency_executor_name: powershell
+  dependencies:
+  - description: |
+      PowerShell module ActiveDirectory and an Active Directory domain reachable from this host (run on a domain controller as a Domain Admin)
+    prereq_command: |
+      Try {
+        Import-Module ActiveDirectory -ErrorAction Stop | Out-Null
+        Get-ADDomain -ErrorAction Stop | Out-Null
+        exit 0
+      } Catch {
+        exit 1
+      }
+    get_prereq_command: |
+      if ((Get-CimInstance -ClassName Win32_OperatingSystem).ProductType -eq 1) {
+        Add-WindowsCapability -Name (Get-WindowsCapability -Name RSAT.ActiveDirectory.DS* -Online).Name -Online
+      } else {
+        Install-WindowsFeature RSAT-AD-PowerShell
+      }
+      Write-Host "An Active Directory domain and Domain Admin rights are also required, this cannot be installed automatically."
+  - description: |
+      The advanced audit policy subcategory "Directory Service Changes" must audit successful events
+    prereq_command: |
+      if ((auditpol /get /subcategory:"Directory Service Changes") -match "Success") { exit 0 } else { exit 1 }
+    get_prereq_command: |
+      auditpol /set /subcategory:"Directory Service Changes" /success:enable
+  - description: |
+      An auditing SACL (Everyone, Success, WriteProperty, this object and all descendants) must exist on the CN=Certificate Templates,CN=Public Key Services container of the configuration partition (the templates inherit the rule), so that the Directory Service Changes or Access events are generated
+    prereq_command: |
+      Import-Module ActiveDirectory
+      $domainDn = (Get-ADDomain).DistinguishedName
+      $cfgDn = (Get-ADRootDSE).configurationNamingContext
+      $dn = "CN=Certificate Templates,CN=Public Key Services,CN=Services,$cfgDn"
+      $acl = Get-Acl -Path "AD:\$dn" -Audit
+      $found = $acl.GetAuditRules($true, $false, [System.Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq "S-1-1-0" -and (([int]$_.ActiveDirectoryRights -band 32) -eq 32) -and ($_.AuditFlags -match "Success") }
+      if ($found) { exit 0 } else { exit 1 }
+    get_prereq_command: |
+      Import-Module ActiveDirectory
+      $domainDn = (Get-ADDomain).DistinguishedName
+      $cfgDn = (Get-ADRootDSE).configurationNamingContext
+      $dn = "CN=Certificate Templates,CN=Public Key Services,CN=Services,$cfgDn"
+      $acl = Get-Acl -Path "AD:\$dn" -Audit
+      $rule = New-Object System.DirectoryServices.ActiveDirectoryAuditRule([System.Security.Principal.SecurityIdentifier]"S-1-1-0", "WriteProperty", "Success", "All")
+      $acl.AddAuditRule($rule)
+      Set-Acl -Path "AD:\$dn" -AclObject $acl
+  executor:
+    command: |
+      Import-Module ActiveDirectory
+      $domainDn = (Get-ADDomain).DistinguishedName
+      $cfgDn = (Get-ADRootDSE).configurationNamingContext
+      $tplContainer = "CN=Certificate Templates,CN=Public Key Services,CN=Services,$cfgDn"
+      $src = Get-ADObject -Identity "CN=User,$tplContainer" -Properties *
+      $attrs = @{}
+      foreach ($a in 'flags', 'revision', 'pKIDefaultKeySpec', 'pKIKeyUsage', 'pKIMaxIssuingDepth', 'pKICriticalExtensions', 'pKIExpirationPeriod', 'pKIOverlapPeriod', 'pKIExtendedKeyUsage', 'pKIDefaultCSPs', 'msPKI-RA-Signature', 'msPKI-Enrollment-Flag', 'msPKI-Private-Key-Flag', 'msPKI-Certificate-Name-Flag', 'msPKI-Minimal-Key-Size', 'msPKI-Template-Schema-Version', 'msPKI-Template-Minor-Revision', 'msPKI-Certificate-Application-Policy') {
+        if ($null -ne $src.$a) { $attrs[$a] = $src.$a }
+      }
+      $attrs['displayName'] = "#{template_name}"
+      $attrs['msPKI-Cert-Template-OID'] = "1.3.6.1.4.1.311.21.8." + ((1..6 | ForEach-Object { Get-Random -Minimum 1000000 -Maximum 99999999 }) -join ".") + ".1.1"
+      New-ADObject -Name "#{template_name}" -Type pKICertificateTemplate -Path $tplContainer -OtherAttributes $attrs
+      $tpl = "CN=#{template_name},$tplContainer"
+      Set-ADObject -Identity $tpl -Add @{ "pKIExtendedKeyUsage" = "1.3.6.1.4.1.311.20.2.1"; "msPKI-Certificate-Application-Policy" = "1.3.6.1.4.1.311.20.2.1" }
+    cleanup_command: |
+      Import-Module ActiveDirectory
+      $domainDn = (Get-ADDomain).DistinguishedName
+      $cfgDn = (Get-ADRootDSE).configurationNamingContext
+      Remove-ADObject -Identity "CN=#{template_name},CN=Certificate Templates,CN=Public Key Services,CN=Services,$cfgDn" -Confirm:$false -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
+- name: Certutil Weakening of the CA Configuration (ESC6, ESC11, ESC16) and Revert
+  auto_generated_guid: 839badbb-816d-45c6-bf75-075bd993f2b8
+  description: |
+    Changes three CA settings with `certutil -setreg` and reverts each one right after: `policy\EditFlags +EDITF_ATTRIBUTESUBJECTALTNAME2` (ESC6, requester-supplied SAN),
+    `CA\InterfaceFlags -IF_ENFORCEENCRYPTICERTREQUEST` (ESC11, RPC relay) and `policy\DisableExtensionList +1.3.6.1.4.1.311.25.2` (ESC16, SID security extension disabled).
+    The values are written to the CA registry key only: the CA service is not restarted and reads these flags at start, so the CA is never weakened in practice.
+    The cleanup repeats the reverts, in case a step failed in the middle. The test is only meaningful on a CA, the process creation events fire on any host that has certutil.
+    Sigma rules exercised: Suspicious ADCS CA Configuration Weakened Via Certutil.EXE (proc_creation_win_certutil_adcs_insecure_ca_config) and Potential ADCS CA Security Configuration Tampering (registry_set_adcs_ca_policy_flags_modified).
+  supported_platforms:
+  - windows
+  dependency_executor_name: powershell
+  dependencies:
+  - description: |
+      A local CA (certsvc) at its hardened defaults for the three settings the test changes: EDITF_ATTRIBUTESUBJECTALTNAME2 off, IF_ENFORCEENCRYPTICERTREQUEST on, no 1.3.6.1.4.1.311.25.2 in DisableExtensionList (the cleanup restores exactly these values)
+    prereq_command: |
+      if ($null -eq (Get-Service -Name certsvc -ErrorAction SilentlyContinue)) { exit 1 }
+      $ef = certutil -getreg policy\EditFlags | Out-String
+      $if = certutil -getreg CA\InterfaceFlags | Out-String
+      $del = certutil -getreg policy\DisableExtensionList | Out-String
+      if (($ef -notmatch 'EDITF_ATTRIBUTESUBJECTALTNAME2') -and ($if -match 'IF_ENFORCEENCRYPTICERTREQUEST') -and ($del -notmatch '1\.3\.6\.1\.4\.1\.311\.25\.2')) { exit 0 } else { exit 1 }
+    get_prereq_command: |
+      if ($null -eq (Get-Service -Name certsvc -ErrorAction SilentlyContinue)) { Write-Host "Install the AD CS Certification Authority role on this host first."; exit 1 }
+      certutil -setreg policy\EditFlags -EDITF_ATTRIBUTESUBJECTALTNAME2
+      certutil -setreg CA\InterfaceFlags +IF_ENFORCEENCRYPTICERTREQUEST
+      certutil -setreg policy\DisableExtensionList -1.3.6.1.4.1.311.25.2
+  executor:
+    command: |
+      certutil -setreg policy\EditFlags +EDITF_ATTRIBUTESUBJECTALTNAME2
+      certutil -setreg policy\EditFlags -EDITF_ATTRIBUTESUBJECTALTNAME2
+      certutil -setreg CA\InterfaceFlags -IF_ENFORCEENCRYPTICERTREQUEST
+      certutil -setreg CA\InterfaceFlags +IF_ENFORCEENCRYPTICERTREQUEST
+      certutil -setreg policy\DisableExtensionList +1.3.6.1.4.1.311.25.2
+      certutil -setreg policy\DisableExtensionList -1.3.6.1.4.1.311.25.2
+    cleanup_command: |
+      certutil -setreg policy\EditFlags -EDITF_ATTRIBUTESUBJECTALTNAME2
+      certutil -setreg CA\InterfaceFlags +IF_ENFORCEENCRYPTICERTREQUEST
+      certutil -setreg policy\DisableExtensionList -1.3.6.1.4.1.311.25.2
+    name: command_prompt
+    elevation_required: true
