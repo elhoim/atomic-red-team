@@ -152,3 +152,207 @@ atomic_tests:
       & $target os get Caption,Version
     cleanup_command: |
       Remove-Item -Recurse -Force "#{temp_dir}" -ErrorAction SilentlyContinue
+- name: Execute a Renamed Copy of cmd.exe with an svchost Lookalike Name
+  auto_generated_guid: b685e23c-f207-47bf-a0d8-c15a93ed8b32
+  description: |
+    Emulates process masquerading as `svchost.exe`: copies `cmd.exe` to a working directory under file names that differ from `svchost.exe` by a swapped or
+    substituted character, an added architecture suffix or a double extension, and runs each copy with `/c exit`. The existing tests T1036.003-2 and T1036.003-3
+    use the exact `svchost.exe` name. Cleanup deletes the working directory.
+    Exercises the Sigma rule "Suspicious Svchost Lookalike Process Name Execution" (id 3b0b5133-4729-492a-b529-4277307f55c5).
+    References: https://www.zscaler.com/blogs/cybersecurity-best-practices/process-masquerading and https://github.com/elastic/detection-rules/blob/f4ef34b1c996da53880053dd497ca546c1b0bbfa/rules/windows/defense_evasion_masquerading_as_svchost.toml
+  supported_platforms:
+  - windows
+  input_arguments:
+    work_dir:
+      description: Directory the renamed copies are created in.
+      type: path
+      default: $env:TEMP\atomic_svchost_lookalike
+    lookalike_names:
+      description: Comma separated list of lookalike file names.
+      type: string
+      default: svchots.exe,scvhost.exe,svch0st.exe,svchost32.exe,svchost64.exe,svchost.exe.exe
+  executor:
+    command: |
+      New-Item -ItemType Directory -Force -Path "#{work_dir}" | Out-Null
+      foreach ($name in "#{lookalike_names}".Split(',')) {
+        $copy = Join-Path "#{work_dir}" $name
+        Copy-Item "$env:windir\System32\cmd.exe" $copy -Force
+        & $copy /c exit
+      }
+    cleanup_command: |
+      Remove-Item -Recurse -Force "#{work_dir}" -ErrorAction Ignore
+    name: powershell
+- name: Execute an Arbitrary Executable from the WMI wbem Folder
+  auto_generated_guid: d784e3b7-d495-45ca-b1b1-df4e24649504
+  description: |
+    Emulates the placement of an arbitrary executable in the `C:\Windows\System32\wbem` folder, which attackers use to blend in with WMI components.
+    The test copies `whoami.exe` into the wbem folder under a name that is not a WMI component (the folder is protected, so the copy is done with `robocopy /B`
+    from an elevated prompt, which uses the backup and restore privileges), runs it, then takes ownership of the file and deletes it in cleanup.
+    The existing test T1036.005-4 copies `wmic.exe` into a temporary folder instead.
+    Exercises the Sigma rule "Potential Masquerading - Uncommon Executable Running From WBEM Folder" (id 505da9fc-3833-4c86-be5a-eafc7885b41b).
+    References: https://learn.microsoft.com/en-us/windows/win32/wmisdk/wmi-architecture and https://github.com/elastic/detection-rules/blob/f4ef34b1c996da53880053dd497ca546c1b0bbfa/rules_building_block/defense_evasion_unusual_process_path_wbem.toml
+  supported_platforms:
+  - windows
+  input_arguments:
+    wbem_dir:
+      description: The wbem folder the executable is placed in.
+      type: path
+      default: C:\Windows\System32\wbem
+    exe_name:
+      description: Name of the copied executable, it must not be a WMI component.
+      type: string
+      default: atomic_wbem_tool.exe
+  executor:
+    command: |
+      $stage = "$env:TEMP\atomic_wbem_stage"
+      New-Item -ItemType Directory -Force -Path $stage | Out-Null
+      Copy-Item "$env:windir\System32\whoami.exe" "$stage\#{exe_name}" -Force
+      robocopy $stage "#{wbem_dir}" "#{exe_name}" /B /NJH /NJS /NP | Out-Null
+      & "#{wbem_dir}\#{exe_name}"
+    cleanup_command: |
+      $target = "#{wbem_dir}\#{exe_name}"
+      if (Test-Path $target) { takeown /f $target | Out-Null; icacls $target /grant "*S-1-5-32-544:F" | Out-Null; Remove-Item $target -Force -ErrorAction Ignore }
+      Remove-Item -Recurse -Force "$env:TEMP\atomic_wbem_stage" -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
+- name: DLL Creation in a Random Named Roaming Folder
+  auto_generated_guid: 23def69f-e649-45ef-9240-d5b6ce2ab2d6
+  description: |
+    Emulates malware that drops a DLL into a folder with a random looking name under `%APPDATA%` (Roaming), as seen with loaders such as CleanUpLoader and OysterLoader.
+    The test creates a folder with a 12 character alphanumeric name and writes a file named `atomic_payload.dll` in it. The file is not a real library.
+    Cleanup removes the folder.
+    Exercises the Sigma rule "Potential Loader Staging - DLL Created In Random-Named AppData Roaming Folder" (id 99e021d5-de19-4d95-9e1c-1c90d6ffc4eb).
+    References: https://redcanary.com/threat-detection-report/threats/cleanuploader/ and https://www.sekoia.com/blog/oysterloader-unmasked-the-multi-stage-evasion-loader
+  supported_platforms:
+  - windows
+  input_arguments:
+    folder_name:
+      description: Random looking folder name, 12 to 15 lowercase letters and digits.
+      type: string
+      default: a1b2c3d4e5f6
+    dll_name:
+      description: Name of the file written in the folder.
+      type: string
+      default: atomic_payload.dll
+  executor:
+    command: |
+      New-Item -ItemType Directory -Force -Path "$env:APPDATA\#{folder_name}" | Out-Null
+      Set-Content -Path "$env:APPDATA\#{folder_name}\#{dll_name}" -Value "Atomic Red Team test file, not a library"
+    cleanup_command: |
+      Remove-Item -Recurse -Force "$env:APPDATA\#{folder_name}" -ErrorAction Ignore
+    name: powershell
+- name: Script Interpreters and LOLBins with a Suspicious Folder in the Command Line
+  auto_generated_guid: e9cabb3e-3d29-4315-bd7e-4ccd7c6f8c15
+  description: |
+    Emulates the execution of command interpreters and signed binaries (`cmd.exe`, `powershell.exe`, `regsvr32.exe`, `cscript.exe`) with a command line that
+    references folders attackers commonly stage payloads in (`C:\Users\Public`, `C:\PerfLogs`, `C:\Windows\Tasks`, `C:\Windows\debug`, `C:\Windows\Logs`).
+    Nothing is staged in these folders: the referenced files do not exist and the commands only print or fail silently.
+    Exercises the Sigma rule "Potential Payload Execution From Suspicious Folder Via LOLBin Command Line" (id 570cc2d4-4c58-4933-a1b9-633e55e8095d).
+    References: https://www.elastic.co/security-labs/elastic-protects-against-data-wiper-malware-targeting-ukraine-hermeticwiper and https://www.elastic.co/security-labs/hunting-for-lateral-movement-using-event-query-language
+  supported_platforms:
+  - windows
+  executor:
+    command: |
+      cmd.exe /c echo C:\Users\Public\atomic_payload.exe
+      powershell.exe -NoProfile -Command "Write-Output 'C:\Windows\debug\atomic_payload.ps1'"
+      regsvr32.exe /s C:\Windows\Tasks\atomic_payload.dll
+      cscript.exe //nologo C:\Windows\Logs\atomic_payload.vbs
+      cmd.exe /c echo C:\PerfLogs\atomic_payload.dll
+    name: command_prompt
+- name: Execute a Renamed Binary from a Program Files Lookalike Directory
+  auto_generated_guid: 117b2820-a6e3-4f29-a842-71a3420d7ee4
+  description: |
+    Emulates execution from a directory whose name imitates `C:\Program Files` (a directory that contains `Program Files` but is not the real one).
+    The test copies `cmd.exe` to `C:\Program Files Atomic\atomic_tool.exe` and runs it with `/c exit`. Cleanup removes the directory.
+    Exercises the Sigma rule "Potential Program Files Directory Masquerading" (id fee2c9f1-5633-4dc2-a202-43836355a603).
+    References: https://github.com/elastic/detection-rules/blob/f4ef34b1c996da53880053dd497ca546c1b0bbfa/rules/windows/defense_evasion_masquerading_trusted_directory.toml
+  supported_platforms:
+  - windows
+  input_arguments:
+    lookalike_dir:
+      description: Directory with a name imitating Program Files.
+      type: path
+      default: C:\Program Files Atomic
+    exe_name:
+      description: Name of the copied binary.
+      type: string
+      default: atomic_tool.exe
+  executor:
+    command: |
+      New-Item -ItemType Directory -Force -Path "#{lookalike_dir}" | Out-Null
+      Copy-Item "$env:windir\System32\cmd.exe" "#{lookalike_dir}\#{exe_name}" -Force
+      & "#{lookalike_dir}\#{exe_name}" /c exit
+    cleanup_command: |
+      Remove-Item -Recurse -Force "#{lookalike_dir}" -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
+- name: Execute Renamed Binaries Named After Browsers from Uncommon Locations
+  auto_generated_guid: c52b04b3-2581-43a8-8cb8-f8c96b208227
+  description: |
+    Emulates masquerading as a web browser: copies `cmd.exe` to the temporary folder as `chrome.exe` and to `C:\Users\Public` as `msedge.exe`, and runs both with `/c exit`.
+    Neither path is a browser vendor install location. Cleanup deletes the copies.
+    Exercises the Sigma rule "Potential Browser Process Masquerading - Browser Executable Name Running From Uncommon Location" (id f311cec5-a7fd-41fb-add4-e69bcbc59a55).
+    References: https://github.com/elastic/detection-rules/blob/f4ef34b1c996da53880053dd497ca546c1b0bbfa/rules_building_block/defense_evasion_masquerading_browsers.toml
+  supported_platforms:
+  - windows
+  input_arguments:
+    chrome_copy:
+      description: Path of the copy named chrome.exe.
+      type: path
+      default: $env:TEMP\chrome.exe
+    edge_copy:
+      description: Path of the copy named msedge.exe.
+      type: path
+      default: C:\Users\Public\msedge.exe
+  executor:
+    command: |
+      Copy-Item "$env:windir\System32\cmd.exe" "#{chrome_copy}" -Force
+      Copy-Item "$env:windir\System32\cmd.exe" "#{edge_copy}" -Force
+      & "#{chrome_copy}" /c exit
+      & "#{edge_copy}" /c exit
+    cleanup_command: |
+      Remove-Item "#{chrome_copy}", "#{edge_copy}" -Force -ErrorAction Ignore
+    name: powershell
+- name: Execute a Copy of the Defender MsMpEng.exe from an Uncommon Path and Under a Different Name
+  auto_generated_guid: dbf23b11-92f6-4ac4-9da7-88a797409d89
+  description: |
+    Emulates execution of a copy of the Microsoft Defender engine binary outside the Defender directories, the pattern used to side-load a malicious `mpsvc.dll`
+    (for example in the REvil Kaseya attack), and of a renamed copy that keeps the `MsMpEng.exe` original file name.
+    The test copies `MsMpEng.exe` from the Defender platform folder to `C:\Users\Public\MsMpEng.exe` and to a renamed file in the temporary folder, and starts each for a
+    few seconds (the copies cannot start the Defender service, they exit or are stopped by the test). No library is dropped next to the copies. Cleanup deletes the copies.
+    Exercises the Sigma rule "Suspicious Microsoft Antimalware Service Executable Execution" (id bbcfe80c-88bb-43d3-ad83-df5eed57a461).
+    References: https://www.sophos.com/en-us/blog/independence-day-revil-uses-supply-chain-exploit-to-attack-hundreds-of-businesses/ and https://github.com/elastic/detection-rules/blob/f4ef34b1c996da53880053dd497ca546c1b0bbfa/rules/windows/defense_evasion_execution_windefend_unusual_path.toml
+  supported_platforms:
+  - windows
+  input_arguments:
+    path_copy:
+      description: Path outside the Defender folders for the copy that keeps the MsMpEng.exe name.
+      type: path
+      default: C:\Users\Public\atomic_msmpeng\MsMpEng.exe
+    renamed_copy:
+      description: Path of the copy renamed to a different file name.
+      type: path
+      default: $env:TEMP\atomic_msmpeng\atomic_engine.exe
+  dependency_executor_name: powershell
+  dependencies:
+  - description: |
+      The Microsoft Defender engine binary must be present in the platform folder.
+    prereq_command: |
+      if (Get-ChildItem "$env:ProgramData\Microsoft\Windows Defender\Platform\*\MsMpEng.exe" -ErrorAction Ignore) { exit 0 } else { exit 1 }
+    get_prereq_command: |
+      Write-Host "Microsoft Defender is not installed in the default location, this test cannot run on this host."
+  executor:
+    command: |
+      $src = (Get-ChildItem "$env:ProgramData\Microsoft\Windows Defender\Platform\*\MsMpEng.exe" | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
+      foreach ($dest in "#{path_copy}", "#{renamed_copy}") {
+        New-Item -ItemType Directory -Force -Path (Split-Path $dest -Parent) | Out-Null
+        Copy-Item $src $dest -Force
+        $p = Start-Process -FilePath $dest -PassThru -ErrorAction Ignore
+        Start-Sleep -Seconds 3
+        if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction Ignore }
+      }
+    cleanup_command: |
+      Remove-Item -Recurse -Force (Split-Path "#{path_copy}" -Parent) -ErrorAction Ignore
+      Remove-Item -Recurse -Force (Split-Path "#{renamed_copy}" -Parent) -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
