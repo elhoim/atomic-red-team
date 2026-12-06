@@ -244,3 +244,98 @@ atomic_tests:
       sc.exe delete "#{service_name}" >nul 2>&1
     name: command_prompt
     elevation_required: true
+- name: Total Commander Parallel Port Driver File Creation
+  auto_generated_guid: c4562b9f-1854-48d4-b297-108a00afc668
+  description: |
+    Total Commander installs a signed parallel port driver (`cglpt64.sys`, or `cglptnt.sys` on 32-bit systems) in `C:\Windows\System32\drivers` when its `INSTALLDRIVER`
+    option is used, and the driver has been abused as a signed kernel component (bring your own vulnerable driver).
+    The test writes a text file named `cglpt64.sys` into the drivers directory, it is not a driver and no service is created. The file is removed by the cleanup command.
+    Exercises the Sigma rule "Total Commander Parallel Port Driver File Creation" (ccddc8e9-de71-47e0-acdb-b72d4b330c40).
+  supported_platforms:
+  - windows
+  input_arguments:
+    driver_path:
+      description: Path of the placeholder file, the rule matches cglpt64.sys and cglptnt.sys in the drivers directory.
+      type: path
+      default: C:\Windows\System32\drivers\cglpt64.sys
+  executor:
+    command: |
+      Set-Content -Path "#{driver_path}" -Value "AtomicTest placeholder, not a driver"
+    cleanup_command: |
+      Remove-Item -Path "#{driver_path}" -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
+- name: Total Commander Parallel Port Driver Installation Command Line
+  auto_generated_guid: 31f2ec07-6428-4f6a-9a9b-d55b94e4b792
+  description: |
+    Total Commander (`TOTALCMD.EXE`, `TOTALCMD64.EXE`) installs its parallel port driver when started with the `INSTALLDRIVER` argument, which loads a signed kernel driver.
+    The test does not need Total Commander. A renamed copy of `cmd.exe` named `TOTALCMD64.EXE` is started with `INSTALLDRIVER` in the command line, the argument is only echoed
+    and no driver is installed. The copy is removed by the cleanup command.
+    Exercises the Sigma rule "Total Commander Parallel Port Driver Installation" (cb97adf8-2b1f-46d0-b899-8ee13d3d38b1).
+  supported_platforms:
+  - windows
+  input_arguments:
+    stub_path:
+      description: Location of the renamed copy of cmd.exe.
+      type: path
+      default: $env:TEMP\TOTALCMD64.EXE
+  executor:
+    command: |
+      Copy-Item -Path "$env:SystemRoot\System32\cmd.exe" -Destination "#{stub_path}" -Force
+      & "#{stub_path}" /c echo INSTALLDRIVER
+    cleanup_command: |
+      Remove-Item -Path "#{stub_path}" -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: false
+- name: Service Failure Command Set to a Command Shell in a Temp Directory
+  auto_generated_guid: 44c6a910-f9e8-481e-9df4-63a89f460e97
+  description: |
+    The service recovery program (`FailureCommand`) runs, by default as SYSTEM, when a service fails and can be used to run a command at a chosen time.
+    The test creates a throwaway service that points to a benign binary and that is never started, then sets a failure action of type `run` with `sc.exe failure`.
+    The `FailureCommand` value is written by `services.exe` and contains `cmd.exe` and a path in `C:\Windows\Temp`. The service is never started, so it cannot fail and the command is not run.
+    The service is deleted by the cleanup command.
+    Exercises the Sigma rule "Potential Persistence Via Suspicious Service Failure Command" (f2b81b2a-b55d-420e-af2b-0353c85df447).
+    Reference: https://www.hexacorn.com/blog/2020/10/19/beyond-good-ol-run-key-part-130/
+  supported_platforms:
+  - windows
+  input_arguments:
+    service_name:
+      description: Name of the throwaway service.
+      type: string
+      default: AtomicTestFailSvc
+    failure_command:
+      description: Command line of the recovery program.
+      type: string
+      default: cmd.exe /c C:\Windows\Temp\AtomicTest.cmd
+  executor:
+    command: |
+      sc.exe create "#{service_name}" binPath= "C:\Windows\System32\svchost.exe" start= demand
+      sc.exe failure "#{service_name}" reset= 0 actions= run/60000 command= "#{failure_command}"
+    cleanup_command: |
+      sc.exe delete "#{service_name}" >nul 2>&1
+    name: command_prompt
+    elevation_required: true
+- name: Defender Boot-Time Removal Driver Configuration ADS Creation
+  auto_generated_guid: cc08ab81-6e7b-48a8-91a2-4071c8ac79c7
+  description: |
+    Microsoft Defender boot-time removal (BTR) stores the list of files to remove at boot in an alternate data stream named `changelist`.
+    Only the Defender engine, `MRT.exe` and the System process should create it, a different process doing so can prepare or tamper with a boot-time removal.
+    The test creates a temporary file and writes a stream named `changelist` to it with PowerShell, with a placeholder content. Nothing is read by Defender.
+    The file is removed by the cleanup command.
+    Exercises the Sigma rule "Suspicious Defender Boot-Time Removal Driver Configuration ADS Creation" (7526766d-911c-4683-a5ca-b471f586969a).
+    The event is Sysmon event 15 (FileCreateStreamHash), which must be enabled in the Sysmon configuration.
+  supported_platforms:
+  - windows
+  input_arguments:
+    host_file:
+      description: Temporary file that carries the stream.
+      type: path
+      default: $env:TEMP\AtomicTestBtr.txt
+  executor:
+    command: |
+      Set-Content -Path "#{host_file}" -Value "AtomicTest host file"
+      Set-Content -Path "#{host_file}" -Stream "changelist" -Value "AtomicTest placeholder"
+    cleanup_command: |
+      Remove-Item -Path "#{host_file}" -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: false
