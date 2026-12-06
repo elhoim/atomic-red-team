@@ -216,3 +216,50 @@ atomic_tests:
       }
     name: powershell
     elevation_required: false
+- name: Cloud CLI Token and Secret Retrieval Command Lines on Windows
+  auto_generated_guid: c984e766-d65a-4060-944f-9d4bbebc8a38
+  description: |
+    Emulates the credential harvesting step of supply chain malware that asks the cloud command line tools installed on a developer workstation for access tokens and secrets
+    (Azure CLI, Google Cloud CLI, AWS CLI, GitHub CLI and kubectl). The test starts `cmd.exe` with command lines that contain the token and secret retrieval commands of these tools,
+    for example `az account get-access-token` and `kubectl get secret -o yaml`. The commands are only echoed: none of the CLIs is run, so the test needs no cloud account or network access.
+    Exercises the Sigma rule "Potential Cloud Access Token Or Secret Retrieval Via Cloud CLI" (id b98a5770-14ad-484b-8575-ba00fdd37d91).
+    References: https://github.com/elastic/detection-rules/blob/f4ef34b1c996da53880053dd497ca546c1b0bbfa/rules/cross-platform/credential_access_multi_cloud_cli_token_harvesting.toml and https://www.stepsecurity.io/blog/supply-chain-security-alert-popular-nx-build-system-package-compromised-with-data-stealing-malware
+  supported_platforms:
+  - windows
+  executor:
+    command: |
+      cmd.exe /c echo az account get-access-token --output json
+      cmd.exe /c echo gcloud auth print-access-token
+      cmd.exe /c echo aws sts get-session-token
+      cmd.exe /c echo kubectl config view --raw
+      cmd.exe /c echo kubectl get secret -A -o yaml
+    name: command_prompt
+- name: Execute BrowserCore.exe Outside Native Messaging (Primary Refresh Token Theft)
+  auto_generated_guid: 31aa3f52-4bfb-455f-ad6b-1d59e77350fe
+  description: |
+    Emulates the first step of Entra ID (Azure AD) primary refresh token theft tools such as ROADtoken, which run the Windows `BrowserCore.exe` native messaging host directly
+    to obtain a PRT cookie. The test starts `C:\Windows\BrowserCore\BrowserCore.exe` without the `chrome-extension://` argument a browser passes, and stops it after a few seconds.
+    It sends no native messaging request, so no token is requested.
+    Exercises the Sigma rule "Suspicious BrowserCore.EXE Execution Without Native Messaging Origin" (id fc561507-0036-44a4-9cfa-0c1cfdadf516).
+    References: https://dirkjanm.io/abusing-azure-ad-sso-with-the-primary-refresh-token/ and https://specterops.io/blog/2020/07/14/requesting-azure-ad-request-tokens-on-azure-ad-joined-machines-for-browser-sso/
+  supported_platforms:
+  - windows
+  input_arguments:
+    browsercore_path:
+      description: Path of BrowserCore.exe.
+      type: path
+      default: C:\Windows\BrowserCore\BrowserCore.exe
+  dependency_executor_name: powershell
+  dependencies:
+  - description: |
+      BrowserCore.exe must exist at #{browsercore_path}.
+    prereq_command: |
+      if (Test-Path "#{browsercore_path}") { exit 0 } else { exit 1 }
+    get_prereq_command: |
+      Write-Host "BrowserCore.exe ships with Windows 10 and later, this test cannot run on a system where it was removed."
+  executor:
+    command: |
+      $p = Start-Process -FilePath "#{browsercore_path}" -PassThru -WindowStyle Hidden
+      Start-Sleep -Seconds 3
+      if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction Ignore }
+    name: powershell
