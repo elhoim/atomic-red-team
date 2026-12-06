@@ -40,3 +40,28 @@ atomic_tests:
       $sendbyte = ([text.encoding]::ASCII).GetBytes($sendback2);
       $sslStream.Write($sendbyte,0,$sendbyte.Length);$sslStream.Flush()}
     name: powershell
+- name: Free SSL Certificate Provider Domains Resolved by PowerShell
+  auto_generated_guid: d54ac0dc-7bce-49da-9583-3e8644e1a94c
+  description: |
+    Free certificate authorities (Let's Encrypt, ZeroSSL, SSL For Free, FreeSSL) issue the certificates that malware infrastructure uses to encrypt command and control traffic,
+    and a native Windows binary that resolves their domains can indicate that a certificate is being requested.
+    The test resolves one subdomain and one apex domain of these providers with `Resolve-DnsName` from PowerShell, a native binary in `System32`.
+    The lab has no internet access, the query fails but the DNS client event is still logged. No connection is made to the providers by the test itself.
+    Exercises the Sigma rule "Potential C2 Channel Setup - Free SSL Certificate Provider Resolved By Native Windows Binary" (92346402-b1c4-4ae4-804f-5928f275caf1).
+  supported_platforms:
+  - windows
+  input_arguments:
+    subdomain:
+      description: Subdomain of a free certificate authority.
+      type: string
+      default: acme-v02.api.letsencrypt.org
+    apex_domain:
+      description: Apex domain of a free certificate authority.
+      type: string
+      default: zerossl.com
+  executor:
+    command: |
+      Resolve-DnsName -Name "#{subdomain}" -Type A -DnsOnly -ErrorAction SilentlyContinue
+      Resolve-DnsName -Name "#{apex_domain}" -Type A -DnsOnly -ErrorAction SilentlyContinue
+    name: powershell
+    elevation_required: false
