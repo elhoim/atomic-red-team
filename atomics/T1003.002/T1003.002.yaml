@@ -190,3 +190,58 @@ atomic_tests:
       del %temp%\security >nul 2> nul
     name: command_prompt
     elevation_required: true
+- name: MSBuild Inline Task Loading the Credential Libraries samlib.dll and vaultcli.dll
+  auto_generated_guid: 9a6d2eb1-238a-436a-87db-776baf8a14f6
+  description: |
+    Runs `MSBuild.exe` on a project file with an inline C# task that calls `LoadLibrary` on `samlib.dll` (SAM access) and
+    `vaultcli.dll` (Credential Manager vault access), which makes MSBuild load the libraries that in-memory credential dumping
+    code compiled by MSBuild needs. The task only loads the two libraries and does not call any of their functions or read
+    any credentials. Cleanup deletes the project file.
+    Sigma rule: Potential Credential Access Via MSBuild Loading Credential Libraries (26261160-c218-40fc-aa7e-9cbb09f265cb).
+    References: https://lolbas-project.github.io/lolbas/Binaries/Msbuild/ and https://github.com/elastic/detection-rules/blob/f4ef34b1c996da53880053dd497ca546c1b0bbfa/rules/windows/credential_access_credential_dumping_msbuild.toml
+  supported_platforms:
+  - windows
+  input_arguments:
+    project_file:
+      description: Path of the MSBuild project file that is created.
+      type: path
+      default: $env:TEMP\atomic_credlibs.csproj
+    msbuild_path:
+      description: Path of MSBuild.exe.
+      type: path
+      default: C:\Windows\Microsoft.NET\Framework64\v4.0.30319\MSBuild.exe
+  executor:
+    command: |
+      $project = @'
+      <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+        <Target Name="AtomicLoad">
+          <AtomicCredLibs />
+        </Target>
+        <UsingTask TaskName="AtomicCredLibs" TaskFactory="CodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.v4.0.dll">
+          <Task>
+            <Code Type="Class" Language="cs">
+              <![CDATA[
+              using System;
+              using System.Runtime.InteropServices;
+              using Microsoft.Build.Framework;
+              using Microsoft.Build.Utilities;
+              public class AtomicCredLibs : Task {
+                [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+                static extern IntPtr LoadLibraryW(string name);
+                public override bool Execute() {
+                  LoadLibraryW("samlib.dll");
+                  LoadLibraryW("vaultcli.dll");
+                  return true;
+                }
+              }
+              ]]>
+            </Code>
+          </Task>
+        </UsingTask>
+      </Project>
+      '@
+      Set-Content -Path "#{project_file}" -Value $project -Force
+      & "#{msbuild_path}" "#{project_file}" /nologo /t:AtomicLoad
+    cleanup_command: |
+      Remove-Item -Path "#{project_file}" -Force -ErrorAction Ignore
+    name: powershell
