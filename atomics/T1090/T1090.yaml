@@ -63,7 +63,7 @@ atomic_tests:
   - linux
   input_arguments:
     stub_dir:
-      description: Directory that receives the renamed copy of bash
+      description: Root-owned private directory (created by the test with mode 0700, removed by cleanup) that receives the renamed copy of bash
       type: path
       default: /tmp/atomic-red-team-php-stub
     webroot:
@@ -78,14 +78,15 @@ atomic_tests:
     name: sh
     elevation_required: true
     command: |
-      mkdir -p "#{stub_dir}"
-      cp -L /bin/bash "#{stub_dir}/php"
+      set -e
+      sudo mkdir -m 700 "#{stub_dir}"
+      sudo install -m 0755 -o root -g root /bin/bash "#{stub_dir}/php"
       sudo mkdir -p "#{webroot}"
       sudo "#{stub_dir}/php" -c 'echo "<?php // Atomic Red Team stand-in, not a web shell ?>" > "#{webroot}/#{file_name}"'
     cleanup_command: |
       sudo rm -f "#{webroot}/#{file_name}"
       sudo rmdir "#{webroot}" 2>/dev/null || true
-      rm -rf "#{stub_dir}"
+      if [ -d "#{stub_dir}" ] && [ ! -L "#{stub_dir}" ]; then sudo rm -rf "#{stub_dir}"; fi
 - name: Linux - Outbound TCP Connection To The Ligolo-ng Default Proxy Port
   auto_generated_guid: ecfd7f7c-cf76-43ae-9947-49954432327c
   description: |
