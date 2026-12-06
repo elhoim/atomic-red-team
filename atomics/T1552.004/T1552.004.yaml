@@ -477,6 +477,7 @@ atomic_tests:
     (the DN-Binary values point back to the user object), reads them and removes the user in the cleanup.
     Requires a Domain Admin on a domain controller, "Audit Directory Service Access" and a SACL auditing Read Property on the user container (both are set by the prerequisites).
     Sigma rule exercised: Potential Credential Roaming Data Access Via Sensitive LDAP Attribute Read (win_security_sensitive_ldap_credential_attribute_read).
+    References: https://cloud.google.com/blog/topics/threat-intelligence/apt29-windows-credential-roaming and https://github.com/MichaelGrafnetter/DSInternals/blob/f54c3c3075bb6c3637623f775c93ed3a339b5ec6/Src/DSInternals.ADSI/AdsiClient.Accounts.cs#L272-L277
   supported_platforms:
   - windows
   input_arguments:
