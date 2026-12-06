@@ -140,3 +140,54 @@ atomic_tests:
     cleanup_command: |
       rmdir /S /Q #{folder_name} >nul 2>&1
     name: command_prompt
+- name: Execute a Process From an NTFS Alternate Data Stream Using WMI Process Create
+  auto_generated_guid: 3cb58753-2b9f-4394-8c04-a80a4ea2955d
+  description: |
+    Stores a copy of the benign `hostname.exe` in an NTFS alternate data stream of a text file
+    (`host.txt:payload.exe`) and starts it through the `Win32_Process` `Create` method. The process image path and
+    command line are then `<folder>\host.txt:payload.exe`, the artefact left by malware that runs payloads straight from
+    an alternate data stream. `Invoke-CimMethod` replaces `wmic.exe`, which is not installed on current Windows builds.
+    Exercises the Sigma rule "Suspicious Process Execution From NTFS Alternate Data Stream" (elhoim/sigma#413).
+    The existing test using `wmic process call create` (T1047 test 12) cannot run where wmic.exe is absent.
+  supported_platforms:
+  - windows
+  input_arguments:
+    work_folder:
+      description: Folder that holds the host file; its path must not contain spaces.
+      type: path
+      default: C:\Users\Public\AtomicADSExec
+    payload_source:
+      description: Benign executable stored in the alternate data stream.
+      type: path
+      default: C:\Windows\System32\hostname.exe
+  executor:
+    command: |
+      New-Item -ItemType Directory -Path "#{work_folder}" -Force | Out-Null
+      Set-Content -Path "#{work_folder}\host.txt" -Value "Atomic Red Team host file"
+      cmd.exe /c copy /b "#{payload_source}" "#{work_folder}\host.txt:payload.exe"
+      Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = "#{work_folder}\host.txt:payload.exe" }
+      Start-Sleep -Seconds 3
+    cleanup_command: |
+      Remove-Item "#{work_folder}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+- name: Create an NTFS Alternate Data Stream at the Volume Root
+  auto_generated_guid: 970d4136-03a4-4fd3-8fee-7ee8e268cc5a
+  description: |
+    Writes a short text into an alternate data stream attached to the root directory of the system volume
+    (`C:\:<stream>`). Streams hung on the volume root are rarely inspected and can hold hidden data.
+    The existing alternate data stream tests write the stream on a file or on a folder below the root.
+    Exercises the Sigma rule "Potential Hidden Data Storage Via Alternate Data Stream At Volume Root" (elhoim/sigma#245).
+  supported_platforms:
+  - windows
+  input_arguments:
+    stream_name:
+      description: Name of the alternate data stream created on the volume root.
+      type: string
+      default: AtomicRedTeam.txt
+  executor:
+    command: |
+      cmd.exe /c "echo Atomic Red Team hidden data> C:\:#{stream_name}"
+    cleanup_command: |
+      Remove-Item -Path "C:\" -Stream "#{stream_name}" -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
