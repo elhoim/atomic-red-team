@@ -42,7 +42,8 @@ atomic_tests:
     Starts `cmd.exe /c whoami` from a throwaway service whose logon account is the virtual account `NT SERVICE\MSSQL$<name>`, the identity of the SQL Server services. A process that runs as an MSSQL
     service account but is not part of SQL Server (for example the result of xp_cmdshell abuse or a hijacked service) is suspicious. No SQL Server is needed: the service is a stub that
     points at cmd.exe, which exits immediately, so the service control manager reports a start timeout error that is expected. The cleanup deletes the service.
-    Sigma rule exercised: Uncommon Process Started By An MSSQL Service Account (proc_creation_win_mssql_service_account_uncommon_process).
+    Sigma rule exercised: Potential SQL Server Abuse - Uncommon Process Running Under MSSQL Service Account (proc_creation_win_mssql_service_account_uncommon_process).
+    References: https://thedfirreport.com/2022/07/11/select-xmrig-from-sqlserver/ and https://github.com/elastic/detection-rules/blob/f4ef34b1c996da53880053dd497ca546c1b0bbfa/rules_building_block/lateral_movement_unusual_process_sql_accounts.toml
   supported_platforms:
   - windows
   input_arguments:
