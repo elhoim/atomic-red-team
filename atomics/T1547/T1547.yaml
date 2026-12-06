@@ -56,3 +56,343 @@ atomic_tests:
       reg delete "HKEY_CURRENT_USER\Software\Microsoft\Terminal Server Client\Default\Addins\#{Subkey_Added}" /f      
     name: command_prompt
     elevation_required: true
+- name: Shell Launcher Shell Registry Value Configuration
+  auto_generated_guid: 708cd858-7013-41ec-9c3c-a8050a3fb0d2
+  description: |
+    Emulates persistence through Windows Shell Launcher, which replaces the default shell for a user or group with an arbitrary executable.
+    The test writes a `Shell` value under a throwaway SID key in both `HKLM\SOFTWARE\Microsoft\Windows Embedded\Shell Launcher` and
+    `HKLM\SOFTWARE\Microsoft\ServerCore\Shell Launcher`. The Shell Launcher feature is not enabled, so nothing is launched. Cleanup removes the keys.
+    Exercises the Sigma rule "Potential Persistence Via Shell Launcher Registry Configuration" (id 55d95621-4518-47c6-8da9-4f56abf629a4).
+    References: https://www.hexacorn.com/blog/2025/08/17/beyond-good-ol-run-key-part-150/ and https://learn.microsoft.com/en-us/windows/configuration/shell-launcher/
+  supported_platforms:
+  - windows
+  input_arguments:
+    sid_key_name:
+      description: Name of the throwaway key standing for a user SID under the Shell Launcher key.
+      type: string
+      default: S-1-5-21-1-2-3-1001
+    shell_path:
+      description: Value written to the Shell value, it is never launched by this test.
+      type: path
+      default: C:\Windows\System32\cmd.exe
+  executor:
+    command: |
+      $made = @()
+      function Ensure-Key($p) { if (-not (Test-Path -LiteralPath $p)) { Ensure-Key (Split-Path $p -Parent); New-Item -Path $p | Out-Null; $script:made += $p } }
+      foreach ($base in 'HKLM:\SOFTWARE\Microsoft\Windows Embedded\Shell Launcher', 'HKLM:\SOFTWARE\Microsoft\ServerCore\Shell Launcher') {
+        $key = "$base\#{sid_key_name}"
+        Ensure-Key $key
+        New-ItemProperty -LiteralPath $key -Name "Shell" -Value "#{shell_path}" -PropertyType String -Force | Out-Null
+      }
+      $made | Set-Content "$env:TEMP\atomic_shell_launcher_created.txt"
+    cleanup_command: |
+      $f = "$env:TEMP\atomic_shell_launcher_created.txt"
+      if (Test-Path $f) { Get-Content $f | ForEach-Object { Remove-Item -LiteralPath $_ -Recurse -Force -ErrorAction Ignore }; Remove-Item $f -Force -ErrorAction Ignore }
+    name: powershell
+    elevation_required: true
+- name: Explorer PostBootReminders ShellExecute Registry Value
+  auto_generated_guid: ab895df6-4f37-46fa-a5a7-f5a7663251db
+  description: |
+    Emulates persistence through the `ShellExecute` value of an `Explorer\PostBootReminders` entry, which Explorer runs at logon.
+    The test creates a throwaway entry under `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\PostBootReminders` and sets `ShellExecute`
+    to a harmless command. Cleanup removes the key.
+    Exercises the Sigma rule "Explorer PostBootReminders ShellExecute Value Set" (id d69a88c9-d37f-4be6-a4bf-d62b275f8d06).
+    References: https://www.hexacorn.com/blog/2016/09/24/beyond-good-ol-run-key-part-46/
+  supported_platforms:
+  - windows
+  input_arguments:
+    entry_name:
+      description: Name of the throwaway entry under PostBootReminders.
+      type: string
+      default: AtomicTest
+    command_value:
+      description: Value written to ShellExecute.
+      type: string
+      default: C:\Windows\System32\cmd.exe /c exit
+  executor:
+    command: |
+      $made = @()
+      function Ensure-Key($p) { if (-not (Test-Path -LiteralPath $p)) { Ensure-Key (Split-Path $p -Parent); New-Item -Path $p | Out-Null; $script:made += $p } }
+      $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\PostBootReminders\#{entry_name}"
+      Ensure-Key $key
+      New-ItemProperty -LiteralPath $key -Name "ShellExecute" -Value "#{command_value}" -PropertyType String -Force | Out-Null
+      $made | Set-Content "$env:TEMP\atomic_postbootreminders_created.txt"
+    cleanup_command: |
+      $f = "$env:TEMP\atomic_postbootreminders_created.txt"
+      if (Test-Path $f) { Get-Content $f | ForEach-Object { Remove-Item -LiteralPath $_ -Recurse -Force -ErrorAction Ignore }; Remove-Item $f -Force -ErrorAction Ignore }
+    name: powershell
+- name: Remote Desktop Client Add-in DLL Registration From a User Writable Path
+  auto_generated_guid: c9b30afa-2c6e-437a-8671-0a43b87081a2
+  description: |
+    Emulates persistence through a Remote Desktop client add-in. The test registers an add-in under
+    `HKCU\Software\Microsoft\Terminal Server Client\Default\AddIns\<name>` whose `Name` value points to a library in `C:\Users\Public`,
+    a path the Sigma rule treats as suspicious. The library does not exist and mstsc is not started. Cleanup removes the key.
+    The existing test T1547-3 writes the same key with a System32 path, which the Sigma rule below does not flag.
+    Exercises the add-in branch of the Sigma rule "Potential Persistence Via Remote Desktop Client Add-in DLL Registration" (id ee54f6e1-dcc0-428e-b1f1-0045f8243308).
+    References: https://www.hexacorn.com/blog/2016/08/19/beyond-good-ol-run-key-part-44/ and https://www.hexacorn.com/blog/2016/08/26/beyond-good-ol-run-key-part-45/
+  supported_platforms:
+  - windows
+  input_arguments:
+    addin_name:
+      description: Name of the throwaway add-in key.
+      type: string
+      default: AtomicTest
+    addin_dll:
+      description: Library path written to the Name value, it must be in a user writable directory.
+      type: path
+      default: C:\Users\Public\atomic_addin.dll
+  executor:
+    command: |
+      $made = @()
+      function Ensure-Key($p) { if (-not (Test-Path -LiteralPath $p)) { Ensure-Key (Split-Path $p -Parent); New-Item -Path $p | Out-Null; $script:made += $p } }
+      $key = "HKCU:\Software\Microsoft\Terminal Server Client\Default\AddIns\#{addin_name}"
+      Ensure-Key $key
+      New-ItemProperty -LiteralPath $key -Name "Name" -Value "#{addin_dll}" -PropertyType String -Force | Out-Null
+      $made | Set-Content "$env:TEMP\atomic_mstsc_addin_created.txt"
+    cleanup_command: |
+      $f = "$env:TEMP\atomic_mstsc_addin_created.txt"
+      if (Test-Path $f) { Get-Content $f | ForEach-Object { Remove-Item -LiteralPath $_ -Recurse -Force -ErrorAction Ignore }; Remove-Item $f -Force -ErrorAction Ignore }
+    name: powershell
+- name: Remote Desktop Client ClxDllPath Registry Value
+  auto_generated_guid: 571bfb38-0827-4a15-9ed9-573bdd2c133e
+  description: |
+    Emulates persistence by setting the `ClxDllPath` value under `HKLM\SOFTWARE\Microsoft\Terminal Server Client`, which makes the Remote Desktop client
+    load a library of the attacker's choice. The test sets the value to a library that does not exist and restores the previous value (or removes the value) in cleanup.
+    Exercises the ClxDllPath branch of the Sigma rule "Potential Persistence Via Remote Desktop Client Add-in DLL Registration" (id ee54f6e1-dcc0-428e-b1f1-0045f8243308).
+    References: https://www.hexacorn.com/blog/2016/08/19/beyond-good-ol-run-key-part-44/ and https://www.hexacorn.com/blog/2016/08/26/beyond-good-ol-run-key-part-45/
+  supported_platforms:
+  - windows
+  input_arguments:
+    clx_dll_path:
+      description: Library path written to ClxDllPath, it does not exist.
+      type: path
+      default: C:\Users\Public\atomic_clx.dll
+  executor:
+    command: |
+      $key = "HKLM:\SOFTWARE\Microsoft\Terminal Server Client"
+      $state = "$env:TEMP\atomic_clxdllpath_state.txt"
+      $made = $false
+      if (-not (Test-Path $key)) { New-Item -Path $key | Out-Null; $made = $true }
+      $old = (Get-ItemProperty -Path $key -Name ClxDllPath -ErrorAction Ignore).ClxDllPath
+      "$made|$old" | Set-Content $state
+      New-ItemProperty -Path $key -Name "ClxDllPath" -Value "#{clx_dll_path}" -PropertyType String -Force | Out-Null
+    cleanup_command: |
+      $key = "HKLM:\SOFTWARE\Microsoft\Terminal Server Client"
+      $state = "$env:TEMP\atomic_clxdllpath_state.txt"
+      if (Test-Path $state) {
+        $made, $old = (Get-Content $state -Raw).Trim() -split '\|', 2
+        if ($made -eq 'True') { Remove-Item -Path $key -Recurse -Force -ErrorAction Ignore }
+        elseif ($old) { Set-ItemProperty -Path $key -Name ClxDllPath -Value $old }
+        else { Remove-ItemProperty -Path $key -Name ClxDllPath -Force -ErrorAction Ignore }
+        Remove-Item $state -Force -ErrorAction Ignore
+      }
+    name: powershell
+    elevation_required: true
+- name: Handwriting Recognizer DLL Registration From a User Writable Path
+  auto_generated_guid: 2d84cc53-4851-4edc-9842-f3ecff386c24
+  description: |
+    Emulates persistence through a custom handwriting recognizer, which the Tablet PC input stack loads as a library.
+    The test creates a throwaway recognizer under `HKLM\SOFTWARE\Microsoft\TPG\System Recognizers` and sets `Recognizer dll` to a library in `C:\Users\Public`
+    that does not exist. Cleanup removes the key.
+    Exercises the Sigma rule "Potential Persistence Via Handwriting Recognizer DLL Registration" (id 0eea0806-57ca-4359-9d6c-3dd8088397e4).
+    References: https://www.hexacorn.com/blog/2017/10/21/beyond-good-ol-run-key-part-67/ and https://learn.microsoft.com/en-us/windows/win32/tablet/registering-your-recognizer-dll
+  supported_platforms:
+  - windows
+  input_arguments:
+    recognizer_key:
+      description: Name of the throwaway recognizer key.
+      type: string
+      default: '{AAAAAAAA-0000-4000-8000-0000000A7001}'
+    recognizer_dll:
+      description: Library path written to the Recognizer dll value, it must not be in a protected directory.
+      type: path
+      default: C:\Users\Public\atomic_recognizer.dll
+  executor:
+    command: |
+      $made = @()
+      function Ensure-Key($p) { if (-not (Test-Path -LiteralPath $p)) { Ensure-Key (Split-Path $p -Parent); New-Item -Path $p | Out-Null; $script:made += $p } }
+      $key = "HKLM:\SOFTWARE\Microsoft\TPG\System Recognizers\#{recognizer_key}"
+      Ensure-Key $key
+      New-ItemProperty -LiteralPath $key -Name "Recognizer dll" -Value "#{recognizer_dll}" -PropertyType String -Force | Out-Null
+      $made | Set-Content "$env:TEMP\atomic_tpg_recognizer_created.txt"
+    cleanup_command: |
+      $f = "$env:TEMP\atomic_tpg_recognizer_created.txt"
+      if (Test-Path $f) { Get-Content $f | ForEach-Object { Remove-Item -LiteralPath $_ -Recurse -Force -ErrorAction Ignore }; Remove-Item $f -Force -ErrorAction Ignore }
+    name: powershell
+    elevation_required: true
+- name: AutoProxyTypes Registry Key Modification
+  auto_generated_guid: 729051b8-f8e0-497f-aceb-8ff83e6d53e4
+  description: |
+    Emulates the registration of a proxy auto-detection library under the `AutoProxyTypes` key of the Internet Settings, which the WinINet proxy
+    stack loads, a known persistence location. The test creates a throwaway subkey under
+    `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings\AutoProxyTypes` and sets `DllFile` to a library that ships with Windows.
+    Cleanup removes the key.
+    Exercises the Sigma rule "AutoProxyTypes Registry Key Modification" (id 3164a880-5d1f-4f2a-8472-999c2eacaf8c).
+    References: https://www.hexacorn.com/blog/2017/10/05/beyond-good-ol-run-key-part-66/ and https://learn.microsoft.com/en-us/archive/blogs/askie/automatic-proxy-configuration-script-failing-on-vista
+  supported_platforms:
+  - windows
+  input_arguments:
+    type_name:
+      description: Name of the throwaway subkey under AutoProxyTypes.
+      type: string
+      default: AtomicTest
+    dll_file:
+      description: Value written to DllFile.
+      type: path
+      default: C:\Windows\System32\jsproxy.dll
+  executor:
+    command: |
+      $made = @()
+      function Ensure-Key($p) { if (-not (Test-Path -LiteralPath $p)) { Ensure-Key (Split-Path $p -Parent); New-Item -Path $p | Out-Null; $script:made += $p } }
+      $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings\AutoProxyTypes\#{type_name}"
+      Ensure-Key $key
+      New-ItemProperty -LiteralPath $key -Name "DllFile" -Value "#{dll_file}" -PropertyType String -Force | Out-Null
+      $made | Set-Content "$env:TEMP\atomic_autoproxytypes_created.txt"
+    cleanup_command: |
+      $f = "$env:TEMP\atomic_autoproxytypes_created.txt"
+      if (Test-Path $f) { Get-Content $f | ForEach-Object { Remove-Item -LiteralPath $_ -Recurse -Force -ErrorAction Ignore }; Remove-Item $f -Force -ErrorAction Ignore }
+    name: powershell
+- name: Windows Update ServiceStartup TargetFile Registry Value
+  auto_generated_guid: c8cb3de3-8271-4b4a-918a-aa80d0285908
+  description: |
+    Emulates persistence through the `WindowsUpdate\Setup\ServiceStartup` registry location, where a `TargetFile` value makes a service-startup helper load a library.
+    The test creates a throwaway subkey under `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Setup\ServiceStartup` and sets `TargetFile`
+    to a library that does not exist. Cleanup removes the key.
+    Exercises the Sigma rule "Potential Persistence Via Windows Update ServiceStartup Registry Key" (id 5cd4b46a-ad5a-40cc-b126-03e6a475da44).
+    References: https://www.hexacorn.com/blog/2017/03/18/beyond-good-ol-run-key-part-60/
+  supported_platforms:
+  - windows
+  input_arguments:
+    entry_name:
+      description: Name of the throwaway subkey under ServiceStartup.
+      type: string
+      default: AtomicTest
+    target_file:
+      description: Value written to TargetFile.
+      type: path
+      default: C:\Users\Public\atomic_servicestartup.dll
+  executor:
+    command: |
+      $made = @()
+      function Ensure-Key($p) { if (-not (Test-Path -LiteralPath $p)) { Ensure-Key (Split-Path $p -Parent); New-Item -Path $p | Out-Null; $script:made += $p } }
+      $key = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Setup\ServiceStartup\#{entry_name}"
+      Ensure-Key $key
+      New-ItemProperty -LiteralPath $key -Name "TargetFile" -Value "#{target_file}" -PropertyType String -Force | Out-Null
+      $made | Set-Content "$env:TEMP\atomic_wu_servicestartup_created.txt"
+    cleanup_command: |
+      $f = "$env:TEMP\atomic_wu_servicestartup_created.txt"
+      if (Test-Path $f) { Get-Content $f | ForEach-Object { Remove-Item -LiteralPath $_ -Recurse -Force -ErrorAction Ignore }; Remove-Item $f -Force -ErrorAction Ignore }
+    name: powershell
+    elevation_required: true
+- name: Bluetooth Stack Autostart Registry Values (SupportDLL and Toshiba IasStartAplPath)
+  auto_generated_guid: ce86a255-7c04-4ee2-bf92-1e1208b0d916
+  description: |
+    Emulates persistence through Bluetooth stack autostart values: `Services\BthServ\Parameters\Radio Support\SupportDLL` (a library loaded by the Bluetooth service)
+    and `Software\Toshiba\BluetoothStack\Mng\IasStartAplPath` (an executable started by the Toshiba Bluetooth stack). The test writes both values pointing to files
+    that do not exist. An existing `SupportDLL` value is saved and restored by cleanup, otherwise the value and the keys created by the test are removed.
+    Exercises the Sigma rule "Bluetooth Stack Program Or Support DLL Registry Value Set" (id 2d037084-4813-4ce4-8dde-23fca95f6e17).
+    References: https://www.hexacorn.com/blog/2017/01/28/beyond-good-ol-run-key-part-58/ and https://www.hexacorn.com/blog/2017/01/29/beyond-good-ol-run-key-part-59/
+  supported_platforms:
+  - windows
+  input_arguments:
+    support_dll:
+      description: Value written to SupportDLL under BthServ Radio Support.
+      type: path
+      default: C:\Users\Public\atomic_bthsupport.dll
+    start_app_path:
+      description: Value written to the Toshiba Bluetooth stack IasStartAplPath.
+      type: path
+      default: C:\Users\Public\atomic_ias.exe
+  executor:
+    command: |
+      $made = @()
+      function Ensure-Key($p) { if (-not (Test-Path -LiteralPath $p)) { Ensure-Key (Split-Path $p -Parent); New-Item -Path $p | Out-Null; $script:made += $p } }
+      $radio = "HKLM:\SYSTEM\CurrentControlSet\Services\BthServ\Parameters\Radio Support"
+      $old = $null
+      if (Test-Path -LiteralPath $radio) { $old = (Get-ItemProperty -LiteralPath $radio -Name SupportDLL -ErrorAction Ignore).SupportDLL }
+      if ($old) { Set-Content "$env:TEMP\atomic_bthserv_supportdll.bak" $old } else { Remove-Item "$env:TEMP\atomic_bthserv_supportdll.bak" -Force -ErrorAction Ignore }
+      Ensure-Key $radio
+      New-ItemProperty -LiteralPath $radio -Name "SupportDLL" -Value "#{support_dll}" -PropertyType String -Force | Out-Null
+      $mng = "HKLM:\SOFTWARE\Toshiba\BluetoothStack\Mng"
+      Ensure-Key $mng
+      New-ItemProperty -LiteralPath $mng -Name "IasStartAplPath" -Value "#{start_app_path}" -PropertyType String -Force | Out-Null
+      $made | Set-Content "$env:TEMP\atomic_bluetooth_created.txt"
+    cleanup_command: |
+      $radio = "HKLM:\SYSTEM\CurrentControlSet\Services\BthServ\Parameters\Radio Support"
+      $bak = "$env:TEMP\atomic_bthserv_supportdll.bak"
+      if (Test-Path $bak) { Set-ItemProperty -LiteralPath $radio -Name SupportDLL -Value ((Get-Content $bak -Raw).Trim()); Remove-Item $bak -Force -ErrorAction Ignore }
+      else { Remove-ItemProperty -LiteralPath $radio -Name SupportDLL -Force -ErrorAction Ignore }
+      Remove-ItemProperty -LiteralPath "HKLM:\SOFTWARE\Toshiba\BluetoothStack\Mng" -Name IasStartAplPath -Force -ErrorAction Ignore
+      $f = "$env:TEMP\atomic_bluetooth_created.txt"
+      if (Test-Path $f) { Get-Content $f | ForEach-Object { Remove-Item -LiteralPath $_ -Recurse -Force -ErrorAction Ignore }; Remove-Item $f -Force -ErrorAction Ignore }
+    name: powershell
+    elevation_required: true
+- name: Cryptography Offload ExpoOffload Registry Value
+  auto_generated_guid: e6598698-2369-4f14-864c-b24fa01e1575
+  description: |
+    Emulates persistence by changing the `ExpoOffload` value under `HKLM\SOFTWARE\Microsoft\Cryptography\Offload`, which names a library loaded by the
+    cryptographic offload logic. The test sets the value to a library that does not exist, then restores the previous value (or removes the value) in cleanup.
+    Exercises the Sigma rule "Potential Persistence Via Cryptography ExpoOffload DLL Registration" (id 02137566-7a10-4958-a13a-53a8f0f65a03).
+    References: https://www.hexacorn.com/blog/2017/01/27/beyond-good-ol-run-key-part-57/ and https://cocomelonc.github.io/malware/2022/10/21/malware-pers-16.html
+  supported_platforms:
+  - windows
+  input_arguments:
+    expo_offload_dll:
+      description: Value written to ExpoOffload.
+      type: path
+      default: C:\Users\Public\atomic_expooffload.dll
+  executor:
+    command: |
+      $key = "HKLM:\SOFTWARE\Microsoft\Cryptography\Offload"
+      $state = "$env:TEMP\atomic_expooffload_state.txt"
+      $made = $false
+      if (-not (Test-Path $key)) { New-Item -Path $key | Out-Null; $made = $true }
+      $old = (Get-ItemProperty -Path $key -Name ExpoOffload -ErrorAction Ignore).ExpoOffload
+      "$made|$old" | Set-Content $state
+      New-ItemProperty -Path $key -Name "ExpoOffload" -Value "#{expo_offload_dll}" -PropertyType String -Force | Out-Null
+    cleanup_command: |
+      $key = "HKLM:\SOFTWARE\Microsoft\Cryptography\Offload"
+      $state = "$env:TEMP\atomic_expooffload_state.txt"
+      if (Test-Path $state) {
+        $made, $old = (Get-Content $state -Raw).Trim() -split '\|', 2
+        if ($made -eq 'True') { Remove-Item -Path $key -Recurse -Force -ErrorAction Ignore }
+        elseif ($old) { Set-ItemProperty -Path $key -Name ExpoOffload -Value $old }
+        else { Remove-ItemProperty -Path $key -Name ExpoOffload -Force -ErrorAction Ignore }
+        Remove-Item $state -Force -ErrorAction Ignore
+      }
+    name: powershell
+    elevation_required: true
+- name: Uncommon Service Provider Registry Keys (ShareProviders and VendorSpecificIEProviders)
+  auto_generated_guid: a1850162-6498-4f10-942b-a569e8134e48
+  description: |
+    Emulates persistence through service provider registry locations that Windows services load libraries from.
+    The test creates a throwaway entry under `Services\LanmanServer\ShareProviders` and under `Services\WlanSvc\Parameters\VendorSpecificIEProviders` in
+    `HKLM\SYSTEM\CurrentControlSet`, each with a `DllName` value pointing to a library that does not exist. Cleanup removes the entries and any parent key created by the test.
+    Exercises the Sigma rule "Potential Persistence Via Uncommon Service Provider Registry Keys" (id 6e8b84ab-b4f9-4f5f-b7d4-3f7405fb6610).
+    References: https://www.hexacorn.com/blog/2018/10/14/how-to-find-new-persistence-tricks/
+  supported_platforms:
+  - windows
+  input_arguments:
+    entry_name:
+      description: Name of the throwaway entry created under each provider key.
+      type: string
+      default: AtomicTest
+    provider_dll:
+      description: Value written to DllName, the library does not exist.
+      type: path
+      default: C:\Users\Public\atomic_provider.dll
+  executor:
+    command: |
+      $made = @()
+      function Ensure-Key($p) { if (-not (Test-Path -LiteralPath $p)) { Ensure-Key (Split-Path $p -Parent); New-Item -Path $p | Out-Null; $script:made += $p } }
+      foreach ($base in 'HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\ShareProviders', 'HKLM:\SYSTEM\CurrentControlSet\Services\WlanSvc\Parameters\VendorSpecificIEProviders') {
+        $key = "$base\#{entry_name}"
+        Ensure-Key $key
+        New-ItemProperty -LiteralPath $key -Name "DllName" -Value "#{provider_dll}" -PropertyType String -Force | Out-Null
+      }
+      $made | Set-Content "$env:TEMP\atomic_service_providers_created.txt"
+    cleanup_command: |
+      $f = "$env:TEMP\atomic_service_providers_created.txt"
+      if (Test-Path $f) { Get-Content $f | ForEach-Object { Remove-Item -LiteralPath $_ -Recurse -Force -ErrorAction Ignore }; Remove-Item $f -Force -ErrorAction Ignore }
+    name: powershell
+    elevation_required: true
