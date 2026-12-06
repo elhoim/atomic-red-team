@@ -9,6 +9,7 @@ atomic_tests:
     The issuer and serial are fake, no certificate is involved.
     Requires a Domain Admin on a domain controller, "Audit Directory Service Changes" and a SACL auditing Write Property on the user container (both are set by the prerequisites).
     Sigma rule exercised: Potential Active Directory Explicit Certificate Mapping Abuse (win_security_ad_altsecurityidentities_modified). The mapping is strong, so the weak mapping rule does not match.
+    References: https://specterops.io/blog/2024/02/28/adcs-esc14-abuse-technique/ and https://www.hackingarticles.in/adcs-esc14-write-access-on-altsecurityidentities/
   supported_platforms:
   - windows
   input_arguments:
@@ -85,6 +86,7 @@ atomic_tests:
     adds the three values with separate writes (three directory change events) and removes the user in the cleanup. No certificate is involved.
     Requires a Domain Admin on a domain controller, "Audit Directory Service Changes" and a SACL auditing Write Property on the user container (both are set by the prerequisites).
     Sigma rules exercised: Suspicious Weak Explicit Certificate Mapping Added In Active Directory (win_security_ad_altsecurityidentities_weak_mapping_added) and Potential Active Directory Explicit Certificate Mapping Abuse (win_security_ad_altsecurityidentities_modified).
+    References: https://specterops.io/blog/2024/02/28/adcs-esc14-abuse-technique/ and https://www.hackingarticles.in/adcs-esc14-write-access-on-altsecurityidentities/
   supported_platforms:
   - windows
   input_arguments:
@@ -158,6 +160,7 @@ atomic_tests:
     which re-enables the weak certificate to account mapping that ESC10 abuses on domain controllers. The original value is saved and restored (or the value deleted) by the cleanup,
     so the setting is active for a few seconds only. The test is harmless on hosts that are not domain controllers.
     Sigma rule exercised: Suspicious Weak Certificate Mapping Enabled On Domain Controller (registry_set_dc_weak_certificate_mapping).
+    References: https://research.ifcr.dk/certipy-4-0-esc9-esc10-bloodhound-gui-new-authentication-and-request-methods-and-more-7237d88061f7 and https://specterops.io/blog/2022/11/09/certificates-and-pwnage-and-patches-oh-my/
   supported_platforms:
   - windows
   input_arguments:
