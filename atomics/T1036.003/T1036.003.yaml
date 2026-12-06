@@ -161,3 +161,68 @@ atomic_tests:
       del C:\lsm.exe >nul 2>&1
     name: command_prompt
     elevation_required: true
+- name: Renamed MSBuild Execution
+  auto_generated_guid: c61e1253-c630-41e6-8397-1cc4b0d138d5
+  description: |
+    Copies the .NET Framework `MSBuild.exe` to a different file name in a temporary folder and runs it with `/version`.
+    The process image no longer ends in `MSBuild.exe` while the `OriginalFileName` of the PE resource is still `MSBuild.exe`.
+    Attackers rename MSBuild to evade detections that key on the image name when they use it to compile and run inline tasks.
+    The copy only prints its version.
+    Exercises the Sigma rule "Suspicious Renamed MSBuild Execution" (SigmaHQ/sigma#6626, elhoim/sigma#303).
+  supported_platforms:
+  - windows
+  input_arguments:
+    msbuild_path:
+      description: Path of the MSBuild.exe to copy.
+      type: path
+      default: C:\Windows\Microsoft.NET\Framework64\v4.0.30319\MSBuild.exe
+    stub_folder:
+      description: Folder where the renamed copy is created.
+      type: path
+      default: $env:TEMP\AtomicRenamedMSBuild
+    renamed_name:
+      description: New file name of the copy.
+      type: string
+      default: builder.exe
+  dependency_executor_name: powershell
+  dependencies:
+  - description: |
+      MSBuild.exe must exist at the specified location (#{msbuild_path})
+    prereq_command: |
+      if (Test-Path "#{msbuild_path}") {exit 0} else {exit 1}
+    get_prereq_command: |
+      Write-Host "MSBuild.exe is part of the .NET Framework 4.x shipped with Windows; point msbuild_path to an existing MSBuild.exe"
+  executor:
+    command: |
+      New-Item -ItemType Directory -Path "#{stub_folder}" -Force | Out-Null
+      Copy-Item "#{msbuild_path}" "#{stub_folder}\#{renamed_name}" -Force
+      Start-Process -FilePath "#{stub_folder}\#{renamed_name}" -ArgumentList '/version' -Wait -NoNewWindow
+    cleanup_command: |
+      Remove-Item "#{stub_folder}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+- name: Renamed Utility Executed With a Single Character Name
+  auto_generated_guid: d5797c7c-a9c3-4934-8108-7512559aa685
+  description: |
+    Copies `cmd.exe` to `a.exe` in a temporary folder and runs it. Attackers rename legitimate utilities to a single
+    character to shorten command lines and to avoid image name detections; the `OriginalFileName` of the PE resource
+    (`Cmd.Exe`) still shows what the binary really is. The copy only echoes a string.
+    Exercises the Sigma rule "Potential Renamed Utility Executed With Single Character Name" (elhoim/sigma#224).
+  supported_platforms:
+  - windows
+  input_arguments:
+    stub_folder:
+      description: Folder where the renamed copy is created.
+      type: path
+      default: $env:TEMP\AtomicSingleChar
+    renamed_name:
+      description: Single character file name of the copy.
+      type: string
+      default: a.exe
+  executor:
+    command: |
+      New-Item -ItemType Directory -Path "#{stub_folder}" -Force | Out-Null
+      Copy-Item "$env:windir\System32\cmd.exe" "#{stub_folder}\#{renamed_name}" -Force
+      Start-Process -FilePath "#{stub_folder}\#{renamed_name}" -ArgumentList '/c echo AtomicTest' -Wait -NoNewWindow
+    cleanup_command: |
+      Remove-Item "#{stub_folder}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
