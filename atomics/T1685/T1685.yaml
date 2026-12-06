@@ -1863,3 +1863,110 @@ atomic_tests:
           Remove-Item -LiteralPath $markerPath -Force -ErrorAction Stop
         }
       }
+- name: Execution of a Renamed Binary Named OpenArk64.exe
+  auto_generated_guid: 09f3c936-af33-5e0b-aa71-e7da062e1891
+  description: |
+    OpenArk (Windows Kernel Explorer) is an anti-rootkit tool that adversaries use to list and kill protected security product processes and to unload drivers.
+    The test does not download or run OpenArk: it copies the harmless `hostname.exe` to a file named `OpenArk64.exe` and runs it, which creates a process whose image name matches the tool. Cleanup removes the copy.
+    Exercises the Sigma rule "PUA - OpenArk Or Windows Kernel Explorer Execution".
+    References: https://securelist.com/the-gentlemen-raas/120447/ and https://github.com/AxtMueller/Windows-Kernel-Explorer/blob/a601217a2834baac7d87a54abd81396be3142958/README.md
+  supported_platforms:
+  - windows
+  input_arguments:
+    fake_exe:
+      description: Path of the renamed copy, the file name must be a known OpenArk file name.
+      type: path
+      default: $env:TEMP\OpenArk64.exe
+  executor:
+    command: |
+      Copy-Item -Path "$env:windir\System32\hostname.exe" -Destination "#{fake_exe}" -Force
+      & "#{fake_exe}" | Out-Null
+    cleanup_command: |
+      Remove-Item -Path "#{fake_exe}" -Force -ErrorAction Ignore
+    name: powershell
+- name: Execution of a Renamed Binary Named kavremover.exe
+  auto_generated_guid: 834c7922-89d5-5ad4-a7b8-584b0fca3718
+  description: |
+    The Kaspersky Removal Tool (kavremover.exe) uninstalls Kaspersky products and is used by adversaries and by some malware to remove a security product that is in the way.
+    The test does not download or run the removal tool: it copies the harmless `hostname.exe` to a file named `kavremover.exe` and runs it, which creates a process whose image name matches the tool. Cleanup removes the copy.
+    Exercises the Sigma rule "Potential Security Software Removal Via Kaspersky Removal Tool".
+    References: https://support.kaspersky.com/common/uninstall/1464 and https://securelist.com/the-gentlemen-raas/120447/
+  supported_platforms:
+  - windows
+  input_arguments:
+    fake_exe:
+      description: Path of the renamed copy, the file name must be a known Kaspersky Removal Tool file name.
+      type: path
+      default: $env:TEMP\kavremover.exe
+  executor:
+    command: |
+      Copy-Item -Path "$env:windir\System32\hostname.exe" -Destination "#{fake_exe}" -Force
+      & "#{fake_exe}" | Out-Null
+    cleanup_command: |
+      Remove-Item -Path "#{fake_exe}" -Force -ErrorAction Ignore
+    name: powershell
+- name: Driver Service Creation for the NalDrv and PROCEXP152 Driver Names
+  auto_generated_guid: 25ee19b8-8b66-545f-b76c-8e8623769ae0
+  description: |
+    Adversaries load vulnerable signed drivers (BYOVD) to kill security products: the Intel network adapter driver `iqvw64e.sys` is installed as the service `NalDrv` and the Sysinternals Process Explorer driver as `PROCEXP152`.
+    The test creates the two kernel driver services with `sc.exe` (`start= demand`, never started) with a driver path that does not exist, which makes the Service Control Manager write the `ImagePath` values. A service of that name that already exists is left alone. Cleanup deletes the two services if their `ImagePath` is the test driver path.
+    Exercises the Sigma rule "Suspicious Service Installed".
+    References: https://web.archive.org/web/20200419024230/https://blog.dylan.codes/evading-sysmon-and-windows-event-logging/
+  supported_platforms:
+  - windows
+  input_arguments:
+    driver_path:
+      description: Driver path stored as ImagePath, the file does not exist.
+      type: path
+      default: C:\Windows\Temp\atomic_driver.sys
+  executor:
+    command: |
+      foreach ($n in "NalDrv", "PROCEXP152") {
+        if (Get-Service -Name $n -ErrorAction Ignore) { Write-Host "$n already exists, not touching it"; continue }
+        sc.exe create $n binPath= "#{driver_path}" type= kernel start= demand
+      }
+    cleanup_command: |
+      foreach ($n in "NalDrv", "PROCEXP152") {
+        $image = (Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\$n" -ErrorAction Ignore).ImagePath
+        if ($image -and $image -like ("*" + (Split-Path "#{driver_path}" -Leaf))) { sc.exe delete $n }
+      }
+    name: powershell
+    elevation_required: true
+- name: Microsoft Defender Threat Default Action Set to Allow or NoAction
+  auto_generated_guid: 4d9490ed-7c10-584d-9758-86d2030e763b
+  description: |
+    Adversaries set the Microsoft Defender default action for detected threats to `Allow` (6) or `NoAction` (9) with `Set-MpPreference -<Level>ThreatDefaultAction`, so that detections are not remediated.
+    The test saves the current default actions to a file, then starts a separate `powershell.exe` process that sets the high and severe defaults to `Allow`/`9` and the moderate default through the `-mtdefac` alias to `NoAction`. Cleanup restores the saved values (`Remove-MpPreference` for a level that had no configured action). If tamper protection blocks the change, the process creation event still occurs.
+    The test needs Microsoft Defender to be the active antivirus.
+    Exercises the Sigma rule "PowerShell Defender Threat Severity Default Action Set to 'Allow' or 'NoAction'".
+    References: https://learn.microsoft.com/en-us/powershell/module/defender/set-mppreference and https://learn.microsoft.com/en-us/windows-hardware/customize/desktop/unattend/security-malware-windows-defender-threatseveritydefaultaction
+  supported_platforms:
+  - windows
+  input_arguments:
+    state_file:
+      description: File where the original default actions are saved for cleanup.
+      type: path
+      default: $env:TEMP\atomic_mp_default_actions.txt
+  executor:
+    command: |
+      $p = Get-MpPreference
+      "$($p.LowThreatDefaultAction),$($p.ModerateThreatDefaultAction),$($p.HighThreatDefaultAction),$($p.SevereThreatDefaultAction)" | Set-Content -Path "#{state_file}"
+      powershell.exe -NoProfile -Command "Set-MpPreference -HighThreatDefaultAction Allow; Set-MpPreference -SevereThreatDefaultAction 9; Set-MpPreference -mtdefac NoAction"
+    cleanup_command: |
+      if (Test-Path "#{state_file}") {
+        $v = (Get-Content -Path "#{state_file}").Split(",")
+        $names = "LowThreatDefaultAction","ModerateThreatDefaultAction","HighThreatDefaultAction","SevereThreatDefaultAction"
+        for ($i = 0; $i -lt 4; $i++) {
+          if ([int]$v[$i] -eq 0) {
+            # no default action was configured: remove the configured one
+            $h = @{ $names[$i] = $true }
+            Remove-MpPreference @h -ErrorAction Ignore
+          } else {
+            $h = @{ $names[$i] = [int]$v[$i] }
+            Set-MpPreference @h -ErrorAction Ignore
+          }
+        }
+        Remove-Item -Path "#{state_file}" -Force -ErrorAction Ignore
+      }
+    name: powershell
+    elevation_required: true
