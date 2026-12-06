@@ -1012,3 +1012,20 @@ atomic_tests:
       cd "$PathToAtomicsFolder/T1098/src/T1098-17/"
       terraform init
       terraform apply -auto-approve
+- name: Attempt A Root Password Change With passwd As An Unprivileged User
+  auto_generated_guid: 228ccd18-77ad-4295-a812-7778e929b37b
+  description: |
+    Runs `passwd root` as the unprivileged user nobody with no input. passwd refuses ("You may not view or modify password information for root"), so the root
+    password is not changed, but the process creation event carries the command line of a root password change.
+    Exercises the Sigma rule "Potential Root Account Password Change Via Passwd" (proc_creation_lnx_passwd_root_password_change.yml).
+    The existing test "Change User Password via passwd" (T1531) targets the account ARTUser and its command line does not end with " root".
+  supported_platforms:
+  - linux
+  executor:
+    name: sh
+    elevation_required: true
+    command: |
+      sudo -u nobody passwd root </dev/null || true
+    cleanup_command: |
+      # The password change is refused, nothing to clean up
+      true
