@@ -125,6 +125,7 @@ atomic_tests:
     (the value points back to the user object and holds four dummy bytes) and removes the user in the cleanup.
     Requires a Domain Admin on a domain controller, "Audit Directory Service Changes" and a SACL on the user container (both are set by the prerequisites).
     Sigma rule exercised: Potential Credential Roaming Abuse - msPKIAccountCredentials Attribute Modified (win_security_credential_roaming_mspki_account_credentials_modified).
+    References: https://cloud.google.com/blog/topics/threat-intelligence/apt29-windows-credential-roaming and https://github.com/elastic/detection-rules/blob/f4ef34b1c996da53880053dd497ca546c1b0bbfa/rules/windows/privilege_escalation_credroaming_ldap.toml
   supported_platforms:
   - windows
   input_arguments:
@@ -198,6 +199,7 @@ atomic_tests:
     and removes the computer account in the cleanup. The DnsHostName value does not collide with any existing machine, so no domain controller name is spoofed.
     Requires "Audit Computer Account Management" (event 4742), set by the prerequisites.
     Sigma rule exercised: Potential Computer Account DnsHostName Spoofing By User Account (win_security_computer_account_dnshostname_changed_by_user).
+    References: https://www.thehacker.recipes/ad/movement/adcs/certifried and https://github.com/elastic/detection-rules/blob/f4ef34b1c996da53880053dd497ca546c1b0bbfa/rules/windows/privilege_escalation_suspicious_dnshostname_update.toml
   supported_platforms:
   - windows
   input_arguments:
