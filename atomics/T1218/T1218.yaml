@@ -423,6 +423,7 @@ atomic_tests:
     (DCSync, Domain Admins write access, AdminSDHolder). To keep the change harmless the test creates a throwaway organizational unit, grants read access on that OU only and deletes the OU in the cleanup.
     Requires dsacls.exe (RSAT or a domain controller) and a Domain Admin in a domain.
     Sigma rule exercised: Potentially Over Permissive Permissions Granted Using Dsacls.EXE (proc_creation_win_dsacls_abuse_permissions).
+    References: https://ss64.com/nt/dsacls.html and https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2012-r2-and-2012/cc771151(v=ws.11)
   supported_platforms:
   - windows
   input_arguments:
