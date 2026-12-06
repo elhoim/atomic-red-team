@@ -226,3 +226,30 @@ atomic_tests:
       rd /s /q %systemdrive%\$RECYCLE.BIN
     name: command_prompt
     elevation_required: true
+- name: Delete Dummy Defender Support and RDP Log Files From the Command Line
+  auto_generated_guid: b8f40d7f-d000-4241-a824-55075af593ee
+  description: |
+    Creates dummy log files in folders whose paths end in `\Microsoft\Windows Defender\Support\` and
+    `\System32\LogFiles\RDP` below a temporary root, then deletes them with `cmd.exe /c del`. Attackers delete the
+    Microsoft Defender support logs and the RDP logs to remove traces of their activity.
+    The command lines carry the same path fragments as the real locations, but the real Defender and RDP logs are never touched.
+    Exercises the Sigma rule "Suspicious Deletion Of Defender Support Or RDP Log Files Via Command Line" (elhoim/sigma#281).
+  supported_platforms:
+  - windows
+  input_arguments:
+    dummy_root:
+      description: Temporary root folder that mimics the log locations.
+      type: path
+      default: $env:TEMP\AtomicLogDeletion
+  executor:
+    command: |
+      $defender = "#{dummy_root}\Microsoft\Windows Defender\Support"
+      $rdp = "#{dummy_root}\Windows\System32\LogFiles\RDP"
+      New-Item -ItemType Directory -Path $defender, $rdp -Force | Out-Null
+      Set-Content -Path "$defender\MPLog-atomic.log" -Value "Atomic Red Team dummy log"
+      Set-Content -Path "$rdp\atomic.log" -Value "Atomic Red Team dummy log"
+      Start-Process -FilePath "$env:windir\System32\cmd.exe" -ArgumentList "/c del /q `"$defender\MPLog-atomic.log`"" -Wait -NoNewWindow
+      Start-Process -FilePath "$env:windir\System32\cmd.exe" -ArgumentList "/c del /q `"$rdp\atomic.log`"" -Wait -NoNewWindow
+    cleanup_command: |
+      Remove-Item "#{dummy_root}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
