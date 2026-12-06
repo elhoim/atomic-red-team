@@ -97,7 +97,8 @@ atomic_tests:
     The audit event is logged on the target host, so to exercise the Sigma rule run the test from another host with `target_host` set to the host that audits "Detailed File Share"
     (the default is the local computer name, which loops back through SMB on the same host).
     Requires an administrator on the target and "Audit Detailed File Share" on the target host (set by the prerequisite when the target is the local host).
-    Sigma rule exercised: Remote Scheduled Task Creation Via ATSVC Named Pipe (win_security_atsvc_task, event 5145).
+    Sigma rule exercised: Remote Task Creation via ATSVC Named Pipe (win_security_atsvc_task, event 5145).
+    References: https://web.archive.org/web/20230409194125/https://blog.menasec.net/2019/03/threat-hunting-25-scheduled-tasks-for.html and https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/schtasks-create
   supported_platforms:
   - windows
   input_arguments:
