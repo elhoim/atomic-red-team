@@ -52,3 +52,143 @@ atomic_tests:
     cleanup_command: |
       Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" | Where-Object { $_.CommandLine -like "*neoreg.py*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction Ignore }
     name: powershell
+- name: Ligolo-ng Default Proxy Port Connection on Loopback
+  auto_generated_guid: a393b6aa-93d1-400a-969f-d889792c2bbf
+  description: |
+    Opens a TCP connection from PowerShell to the Ligolo-ng default proxy port 11601 on the loopback interface.
+    A local listener bound to 127.0.0.1 accepts the connection, so the connection is established (and logged by Sysmon
+    event 3) without any network egress and without the Ligolo-ng agent. The port is fixed because it is the value the
+    detection keys on; the listener only exists for the duration of the test.
+    Exercises the Sigma rule "Potential Ligolo-ng Agent Connection To Default Proxy Port - Windows" (elhoim/sigma#414).
+  supported_platforms:
+  - windows
+  input_arguments:
+    proxy_port:
+      description: Ligolo-ng default proxy port.
+      type: integer
+      default: 11601
+  executor:
+    command: |
+      $listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, #{proxy_port})
+      $listener.Start()
+      try {
+        $client = New-Object System.Net.Sockets.TcpClient
+        $client.Connect('127.0.0.1', #{proxy_port})
+        $accepted = $listener.AcceptTcpClient()
+        Start-Sleep -Seconds 2
+        $accepted.Close()
+        $client.Close()
+      } finally {
+        $listener.Stop()
+      }
+    name: powershell
+- name: Self-Hosted Tunnel Tool Command Lines With Renamed Stubs
+  auto_generated_guid: 419aea37-e96f-4980-859c-51a264a5dcb6
+  description: |
+    Emulates the command lines of the self-hosted tunnel tools GOST, Wstunnel, Bore, Shootback and FRP without running them.
+    Renamed copies of `cmd.exe` named `gost.exe`, `wstunnel.exe` and `bore.exe` are started with the tool arguments
+    (which `cmd.exe` only echoes), and `cmd.exe` is started with the Shootback script names and an FRP configuration file name.
+    No tunnel is created and nothing connects to the network.
+    Exercises the Sigma rule "PUA - Self-Hosted Tunnel Tool Execution - GOST, Wstunnel, Bore, Shootback, FRP" (elhoim/sigma#323).
+  supported_platforms:
+  - windows
+  input_arguments:
+    stub_folder:
+      description: Folder where the renamed stubs are created.
+      type: path
+      default: $env:TEMP\AtomicTunnelTools
+  executor:
+    command: |
+      New-Item -ItemType Directory -Path "#{stub_folder}" -Force | Out-Null
+      foreach ($name in 'gost', 'wstunnel', 'bore') { Copy-Item "$env:windir\System32\cmd.exe" "#{stub_folder}\$name.exe" -Force }
+      Start-Process -FilePath "#{stub_folder}\gost.exe" -ArgumentList '/c echo -L=rtcp://:8080/127.0.0.1:80' -Wait -NoNewWindow
+      Start-Process -FilePath "#{stub_folder}\wstunnel.exe" -ArgumentList '/c echo client -L tcp://127.0.0.1:2222:127.0.0.1:22 ws://127.0.0.1:8080' -Wait -NoNewWindow
+      Start-Process -FilePath "#{stub_folder}\bore.exe" -ArgumentList '/c echo local 8080 --to 127.0.0.1' -Wait -NoNewWindow
+      Start-Process -FilePath "$env:windir\System32\cmd.exe" -ArgumentList '/c echo slaver.py -m 127.0.0.1:1 -t 127.0.0.1:2' -Wait -NoNewWindow
+      Start-Process -FilePath "$env:windir\System32\cmd.exe" -ArgumentList '/c echo frpc.toml' -Wait -NoNewWindow
+    cleanup_command: |
+      Remove-Item "#{stub_folder}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+- name: HTTP Tunnel Webshell File Creation in a Web Root
+  auto_generated_guid: 0eb2b1b7-aac4-41dd-af70-1ca482d92a16
+  description: |
+    Creates placeholder files named `tunnel.jsp` and `suo5.jsp` (the file names of the ReGeorg/Neo-reGeorg and Suo5 HTTP
+    tunnel webshells) in a folder named `wwwroot`. The files only contain a comment, they are not webshells and no web
+    server is involved.
+    Exercises the Sigma rule "Potential HTTP Tunnel Webshell File Creation - ReGeorg, Neo-reGeorg, Suo5" (elhoim/sigma#321).
+  supported_platforms:
+  - windows
+  input_arguments:
+    web_root:
+      description: Folder standing in for a web root; it must contain a `wwwroot` path component.
+      type: path
+      default: $env:TEMP\AtomicTunnelWebshell\wwwroot
+  executor:
+    command: |
+      New-Item -ItemType Directory -Path "#{web_root}" -Force | Out-Null
+      Set-Content -Path "#{web_root}\tunnel.jsp" -Value '<%-- Atomic Red Team placeholder, not a webshell --%>'
+      Set-Content -Path "#{web_root}\suo5.jsp" -Value '<%-- Atomic Red Team placeholder, not a webshell --%>'
+    cleanup_command: |
+      Remove-Item (Split-Path "#{web_root}" -Parent) -Recurse -Force -ErrorAction Ignore
+    name: powershell
+- name: Tunnelling Service Client Executed by Image Name
+  auto_generated_guid: ce32b155-c62f-4660-9181-663225b5c719
+  description: |
+    Copies the benign `whoami.exe` to `localtonet.exe`, the image name of a tunnelling service client, and runs it,
+    then starts `cmd.exe` with the `pagekite.py` script name on its command line. The copy only prints the current user;
+    no tunnel client is installed and nothing connects to the network.
+    Exercises the Sigma rule "Tunnelling Service Client Execution By Image Name" (elhoim/sigma#319).
+  supported_platforms:
+  - windows
+  input_arguments:
+    stub_folder:
+      description: Folder where the renamed copy is created.
+      type: path
+      default: $env:TEMP\AtomicTunnelClient
+  executor:
+    command: |
+      New-Item -ItemType Directory -Path "#{stub_folder}" -Force | Out-Null
+      Copy-Item "$env:windir\System32\whoami.exe" "#{stub_folder}\localtonet.exe" -Force
+      Start-Process -FilePath "#{stub_folder}\localtonet.exe" -Wait -NoNewWindow
+      Start-Process -FilePath "$env:windir\System32\cmd.exe" -ArgumentList '/c echo pagekite.py' -Wait -NoNewWindow
+    cleanup_command: |
+      Remove-Item "#{stub_folder}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+- name: DNS Query to a Reverse Tunnel Service Domain From PowerShell
+  auto_generated_guid: 63fff3c3-c146-4ab5-bc0d-28e287849bb0
+  description: |
+    Resolves a host name under `loca.lt` (localtunnel) with `Resolve-DnsName` from `powershell.exe`, a non-browser process.
+    The lookup does not need internet access: Sysmon logs the DNS query (event 22) whether or not it is answered.
+    Exercises the Sigma rule "Potential Reverse Tunnel Usage - DNS Query To Tunnelling Service Domain By Non-Browser Process" (elhoim/sigma#317).
+  supported_platforms:
+  - windows
+  input_arguments:
+    domain:
+      description: Host name under a reverse tunnel service domain.
+      type: string
+      default: atomicredteam.loca.lt
+  executor:
+    command: |
+      Resolve-DnsName -Name "#{domain}" -Type A -DnsOnly -ErrorAction SilentlyContinue | Out-Null
+    name: powershell
+- name: Yuze Tunneling Tool Execution With a Renamed Stub
+  auto_generated_guid: 48067872-af29-469b-b3bd-0946065247ac
+  description: |
+    Copies `cmd.exe` to `yuze.exe` and runs it with the `reverse -c` arguments of the Yuze tunneling tool
+    (the arguments are only echoed). No tunnel is created and nothing connects to the network.
+    Exercises the Sigma rule "HackTool - Yuze Tunneling Tool Execution" (elhoim/sigma#269).
+  supported_platforms:
+  - windows
+  input_arguments:
+    stub_folder:
+      description: Folder where the renamed stub is created.
+      type: path
+      default: $env:TEMP\AtomicYuze
+  executor:
+    command: |
+      New-Item -ItemType Directory -Path "#{stub_folder}" -Force | Out-Null
+      Copy-Item "$env:windir\System32\cmd.exe" "#{stub_folder}\yuze.exe" -Force
+      Start-Process -FilePath "#{stub_folder}\yuze.exe" -ArgumentList '/c echo reverse -c 127.0.0.1:8080' -Wait -NoNewWindow
+    cleanup_command: |
+      Remove-Item "#{stub_folder}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
