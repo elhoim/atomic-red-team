@@ -468,3 +468,242 @@ atomic_tests:
       Remove-Item "#{outfile}" -ErrorAction SilentlyContinue
     name: powershell
     elevation_required: false
+- name: Phishing Lure - SettingContent-ms File Created Outside the Settings App Folders
+  auto_generated_guid: a3efe968-f6c0-460e-b4f3-2818b1f856b3
+  description: |
+    Creates a `.SettingContent-ms` file in the temp directory. These XML files open a Settings page or run the command in
+    their `DeepLink` element, which is why they were used as phishing lures (the SettingContent-ms abuse of Word and PDF
+    documents). The file written by this test only deep-links to the harmless `ms-settings:about` page and is deleted in cleanup.
+    Sigma rule: Potential Phishing Lure - SettingContent-ms File Created Outside Settings App Locations (fbd6559a-7223-4637-8543-7de47abaf608).
+    References: https://specterops.io/blog/2018/06/11/the-tale-of-settingcontent-ms-files/ and https://www.proofpoint.com/us/threat-insight/post/ta505-abusing-settingcontent-ms-within-pdf-files-distribute-flawedammyy-rat
+  supported_platforms:
+  - windows
+  input_arguments:
+    lure_file:
+      description: Path of the SettingContent-ms file that is created.
+      type: path
+      default: $env:TEMP\atomic_lure.SettingContent-ms
+  executor:
+    command: |
+      $xml = '<?xml version="1.0" encoding="UTF-8"?><PCSettings><SearchableContent xmlns="http://schemas.microsoft.com/Search/2013/SettingContent"><ApplicationInformation><AppID>windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel</AppID><DeepLink>ms-settings:about</DeepLink><Icon>%windir%\system32\control.exe</Icon></ApplicationInformation><SettingIdentity><PageID></PageID><HostID>{12B1697E-D3A0-4DBC-B568-CCF64A3F934D}</HostID></SettingIdentity><SettingInformation><Description>Atomic Red Team</Description><Keywords>atomic</Keywords></SettingInformation></SearchableContent></PCSettings>'
+      Set-Content -Path "#{lure_file}" -Value $xml -Force
+    cleanup_command: |
+      Remove-Item -Path "#{lure_file}" -Force -ErrorAction Ignore
+    name: powershell
+- name: Windows Installer Package Installed From an Archive Extraction Directory
+  auto_generated_guid: d9f27044-f732-425a-984a-0e05acf345b0
+  description: |
+    Builds a minimal, empty Windows Installer package with the `WindowsInstaller.Installer` COM object, places it in a folder
+    named like the temporary folders that Explorer and archive managers use when a file is opened straight from an archive
+    (`Temp1_<name>.zip`), and installs it silently with `msiexec.exe`. Installing registers the product and makes the Windows
+    Installer service write the `InstallSource` value, which then points inside a `.zip\` folder under the user profile.
+    The package contains no files, registry entries or custom actions. Cleanup uninstalls the product and deletes the folder.
+    Sigma rule: Windows Installer Package Installed From Archive Extraction Directory (8a393224-a3d5-4aba-b759-a90c0ffd7cde).
+    References: https://learn.microsoft.com/en-us/windows/win32/msi/uninstall-registry-key and https://github.com/elastic/detection-rules/blob/f4ef34b1c996da53880053dd497ca546c1b0bbfa/rules_building_block/defense_evasion_msiexec_installsource_archive_file.toml
+  supported_platforms:
+  - windows
+  input_arguments:
+    msi_path:
+      description: Path of the package, its parent folder name must end in .zip, .7z or .rar and sit under C:\Users.
+      type: path
+      default: $env:TEMP\Temp1_AtomicRedTeam.zip\atomic_empty_package.msi
+    product_code:
+      description: Product code of the empty package.
+      type: string
+      default: '{6F2A8C3E-7B54-4D1A-9E0C-3A5D7B9C1E42}'
+  executor:
+    command: |
+      $msi = "#{msi_path}"
+      New-Item -ItemType Directory -Path (Split-Path $msi) -Force | Out-Null
+      Remove-Item -Path $msi -Force -ErrorAction Ignore
+      function Invoke-Com($obj, $name, $flags, $params) { [System.__ComObject].InvokeMember($name, [System.Reflection.BindingFlags]$flags, $null, $obj, $params) }
+      $installer = New-Object -ComObject WindowsInstaller.Installer
+      $db = Invoke-Com $installer 'OpenDatabase' 'InvokeMethod' @($msi, 3)
+      $statements = @(
+        'CREATE TABLE `Property` (`Property` CHAR(72) NOT NULL, `Value` LONGCHAR NOT NULL LOCALIZABLE PRIMARY KEY `Property`)',
+        'CREATE TABLE `Directory` (`Directory` CHAR(72) NOT NULL, `Directory_Parent` CHAR(72), `DefaultDir` CHAR(255) NOT NULL LOCALIZABLE PRIMARY KEY `Directory`)',
+        'CREATE TABLE `Feature` (`Feature` CHAR(38) NOT NULL, `Feature_Parent` CHAR(38), `Title` CHAR(64) LOCALIZABLE, `Description` CHAR(255) LOCALIZABLE, `Display` SHORT, `Level` SHORT NOT NULL, `Directory_` CHAR(72), `Attributes` SHORT NOT NULL PRIMARY KEY `Feature`)',
+        'CREATE TABLE `InstallExecuteSequence` (`Action` CHAR(72) NOT NULL, `Condition` CHAR(255), `Sequence` SHORT PRIMARY KEY `Action`)',
+        "INSERT INTO ``Property`` (``Property``, ``Value``) VALUES ('ProductCode', '#{product_code}')",
+        "INSERT INTO ``Property`` (``Property``, ``Value``) VALUES ('ProductName', 'Atomic Red Team Empty Package')",
+        "INSERT INTO ``Property`` (``Property``, ``Value``) VALUES ('ProductVersion', '1.0.0')",
+        "INSERT INTO ``Property`` (``Property``, ``Value``) VALUES ('Manufacturer', 'Atomic Red Team')",
+        "INSERT INTO ``Property`` (``Property``, ``Value``) VALUES ('ProductLanguage', '1033')",
+        "INSERT INTO ``Property`` (``Property``, ``Value``) VALUES ('ALLUSERS', '1')",
+        "INSERT INTO ``Directory`` (``Directory``, ``Directory_Parent``, ``DefaultDir``) VALUES ('TARGETDIR', NULL, 'SourceDir')",
+        "INSERT INTO ``Feature`` (``Feature``, ``Feature_Parent``, ``Title``, ``Description``, ``Display``, ``Level``, ``Directory_``, ``Attributes``) VALUES ('MainFeature', NULL, 'Atomic', 'Atomic', 1, 1, 'TARGETDIR', 0)"
+      )
+      $sequence = [ordered]@{ CostInitialize = 800; FileCost = 900; CostFinalize = 1000; InstallValidate = 1400; InstallInitialize = 1500; ProcessComponents = 1600; RegisterProduct = 6100; PublishFeatures = 6300; PublishProduct = 6400; InstallFinalize = 6600 }
+      foreach ($action in $sequence.Keys) { $statements += "INSERT INTO ``InstallExecuteSequence`` (``Action``, ``Condition``, ``Sequence``) VALUES ('$action', NULL, $($sequence[$action]))" }
+      foreach ($statement in $statements) {
+        $view = Invoke-Com $db 'OpenView' 'InvokeMethod' @($statement)
+        Invoke-Com $view 'Execute' 'InvokeMethod' $null | Out-Null
+        Invoke-Com $view 'Close' 'InvokeMethod' $null | Out-Null
+      }
+      $summary = Invoke-Com $db 'SummaryInformation' 'GetProperty' @(20)
+      $values = @{ 2 = 'Atomic Red Team Empty Package'; 3 = 'Atomic Red Team'; 4 = 'Atomic Red Team'; 7 = 'Intel;1033'; 9 = '{A5C1D7E3-2B64-4F89-8D10-6E3B9F2A4C75}'; 14 = [int]200; 15 = [int]2; 19 = [int]2 }
+      foreach ($id in $values.Keys) { Invoke-Com $summary 'Property' 'SetProperty' @([int]$id, $values[$id]) | Out-Null }
+      Invoke-Com $summary 'Persist' 'InvokeMethod' $null | Out-Null
+      Invoke-Com $db 'Commit' 'InvokeMethod' $null | Out-Null
+      $db = $null; $summary = $null; $view = $null
+      [System.GC]::Collect()
+      Start-Process -FilePath msiexec.exe -ArgumentList "/i `"$msi`" /qn" -Wait
+    cleanup_command: |
+      $msi = "#{msi_path}"
+      if (Test-Path $msi) { Start-Process -FilePath msiexec.exe -ArgumentList "/x `"$msi`" /qn" -Wait }
+      Remove-Item -Path (Split-Path $msi) -Recurse -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
+- name: Phishing Payload - Shortcut and Internet Shortcut Files Marked as Downloaded From the Internet
+  auto_generated_guid: a8b57a0f-cf8a-4581-b6af-b9d9de783c7b
+  description: |
+    Creates a `.lnk` and a `.url` file and then writes a `Zone.Identifier` alternate data stream with `ZoneId=3` (Internet zone)
+    to each of them, which is the mark of the web that browsers and mail clients add to downloaded files. Both shortcuts point to
+    harmless targets and are deleted in cleanup. The detection needs Sysmon event 15 (FileCreateStreamHash).
+    Sigma rule: Potential Phishing Payload - Shortcut Or Internet Shortcut File Downloaded From The Internet (87edcbfb-71a2-4ada-95aa-18f396f52ff2).
+    References: https://www.proofpoint.com/us/blog/threat-insight/how-threat-actors-are-adapting-post-macro-world and https://research.checkpoint.com/2024/resurrecting-internet-explorer-threat-actors-using-zero-day-tricks-in-internet-shortcut-file-to-lure-victims-cve-2024-38112/
+  supported_platforms:
+  - windows
+  input_arguments:
+    lure_dir:
+      description: Folder that receives the two shortcut files.
+      type: path
+      default: $env:TEMP\atomic_zone_shortcuts
+  executor:
+    command: |
+      New-Item -ItemType Directory -Path "#{lure_dir}" -Force | Out-Null
+      $shell = New-Object -ComObject WScript.Shell
+      $lnk = $shell.CreateShortcut("#{lure_dir}\atomic_invoice.lnk")
+      $lnk.TargetPath = "C:\Windows\System32\notepad.exe"
+      $lnk.Save()
+      Set-Content -Path "#{lure_dir}\atomic_invoice.url" -Value "[InternetShortcut]","URL=about:blank" -Force
+      foreach ($file in "atomic_invoice.lnk","atomic_invoice.url") {
+        Set-Content -Path "#{lure_dir}\$file" -Stream Zone.Identifier -Value "[ZoneTransfer]","ZoneId=3"
+      }
+    cleanup_command: |
+      Remove-Item -Path "#{lure_dir}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+- name: Phishing Payload - Files With Abusable Extensions Marked as Downloaded From the Internet
+  auto_generated_guid: 99fc314a-9655-4e25-8ca2-6f45c104cde1
+  description: |
+    Creates placeholder files with extensions that Windows opens or installs without an executable (`.msix`, `.appinstaller`,
+    `.search-ms`, `.settingcontent-ms`, `.theme`, `.diagcab`) and writes a `Zone.Identifier` alternate data stream with `ZoneId=3`
+    (Internet zone) to each of them, which is the mark of the web that a browser adds to a download. The files contain only a
+    text placeholder and are deleted in cleanup. The detection needs Sysmon event 15 (FileCreateStreamHash).
+    Sigma rule: Potential Phishing Payload Download - Internet Zone File With Abusable Extension (1812afaa-8e76-4527-8908-72266514765f).
+    References: https://www.microsoft.com/en-us/security/blog/2023/12/28/financially-motivated-threat-actors-misusing-app-installer/ and https://specterops.io/blog/2018/06/11/the-tale-of-settingcontent-ms-files/
+  supported_platforms:
+  - windows
+  input_arguments:
+    download_dir:
+      description: Folder that receives the placeholder files.
+      type: path
+      default: $env:TEMP\atomic_zone_downloads
+  executor:
+    command: |
+      New-Item -ItemType Directory -Path "#{download_dir}" -Force | Out-Null
+      foreach ($extension in "msix","appinstaller","search-ms","settingcontent-ms","theme","diagcab") {
+        $file = "#{download_dir}\atomic_download.$extension"
+        Set-Content -Path $file -Value "Atomic Red Team harmless placeholder" -Force
+        Set-Content -Path $file -Stream Zone.Identifier -Value "[ZoneTransfer]","ZoneId=3"
+      }
+    cleanup_command: |
+      Remove-Item -Path "#{download_dir}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+- name: Explorer Launching a LOLBin From a Mounted Virtual Disk
+  auto_generated_guid: 1707e5a0-f51c-4b7b-80a8-8051522b44f0
+  description: |
+    Emulates a user double-clicking a script inside a mounted disk image, the way the NOBELIUM phishing chain delivered its
+    payload (an ISO whose mounted drive held a shortcut or script). The test creates a small VHD, attaches it with `diskpart`
+    as a free drive letter in the D-G range, writes a no-op batch file to it and opens that file with `explorer.exe`, so
+    that `cmd.exe` is started by Explorer with the mounted drive as its working directory. Cleanup detaches and deletes the VHD.
+    Sigma rule: Potential Execution From Mounted Image Via Explorer With LOLBin Or Script Host (6af845f1-2dc1-4486-ab78-c420b5616812).
+    References: https://www.microsoft.com/security/blog/2021/05/27/new-sophisticated-email-based-attack-from-nobelium/ and https://www.volexity.com/blog/2021/05/27/suspected-apt29-operation-launches-election-fraud-themed-phishing-campaigns/
+  supported_platforms:
+  - windows
+  input_arguments:
+    vhd_path:
+      description: Path of the VHD file that is created and mounted.
+      type: path
+      default: $env:TEMP\atomic_mounted.vhd
+    drive_letter:
+      description: Free drive letter between D and G that is assigned to the mounted VHD.
+      type: string
+      default: G
+  executor:
+    command: |
+      if (Test-Path "#{drive_letter}:\") { throw "Drive letter #{drive_letter} is already in use, choose another one" }
+      $vhd = "#{vhd_path}"
+      $script = Join-Path $env:TEMP "atomic_diskpart.txt"
+      Set-Content -Path $script -Encoding ASCII -Value @("create vdisk file=`"$vhd`" maximum=16 type=expandable", "select vdisk file=`"$vhd`"", "attach vdisk", "create partition primary", "format fs=ntfs quick label=ATOMIC", "assign letter=#{drive_letter}")
+      diskpart /s $script | Out-Null
+      Start-Sleep -Seconds 3
+      Set-Content -Path "#{drive_letter}:\atomic_run.cmd" -Encoding ASCII -Value "@echo off","exit /b 0"
+      Start-Process -FilePath explorer.exe -ArgumentList "#{drive_letter}:\atomic_run.cmd"
+      Start-Sleep -Seconds 5
+    cleanup_command: |
+      $vhd = "#{vhd_path}"
+      $script = Join-Path $env:TEMP "atomic_diskpart.txt"
+      Set-Content -Path $script -Encoding ASCII -Value @("select vdisk file=`"$vhd`"", "detach vdisk")
+      diskpart /s $script | Out-Null
+      Remove-Item -Path $vhd,$script -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
+- name: MSC Lure File Opened by MMC From a User Folder
+  auto_generated_guid: f2772ded-332c-44d2-ac5a-e63f7ff0124a
+  description: |
+    Copies a genuine management console file (`compmgmt.msc`) to the user's Downloads folder and opens it with `mmc.exe`, which
+    emulates a phishing lure that delivers a console file (GrimResource and similar chains abuse `.msc` files from downloads or
+    network shares). The console opens harmlessly and the test closes it after a few seconds. Cleanup deletes the copy.
+    Sigma rule: Potential MSC Lure File Opened By MMC From Uncommon Location (1ebb7651-21d3-4d3c-b3b8-601307557ae6).
+    References: https://www.elastic.co/security-labs/grimresource and https://www.securonix.com/blog/analyzing-fluxconsole-using-tax-themed-lures-threat-actors-exploit-windows-management-console-to-deliver-backdoor-payloads/
+  supported_platforms:
+  - windows
+  input_arguments:
+    source_msc:
+      description: Genuine console file that is copied.
+      type: path
+      default: C:\Windows\System32\compmgmt.msc
+    lure_msc:
+      description: Location of the copy that mmc.exe opens.
+      type: path
+      default: $env:USERPROFILE\Downloads\atomic_lure.msc
+  executor:
+    command: |
+      Copy-Item -Path "#{source_msc}" -Destination "#{lure_msc}" -Force
+      Start-Process -FilePath mmc.exe -ArgumentList "`"#{lure_msc}`""
+      Start-Sleep -Seconds 5
+      Get-CimInstance Win32_Process -Filter "Name='mmc.exe'" | Where-Object { $_.CommandLine -like "*atomic_lure.msc*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction Ignore }
+    cleanup_command: |
+      Get-CimInstance Win32_Process -Filter "Name='mmc.exe'" | Where-Object { $_.CommandLine -like "*atomic_lure.msc*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction Ignore }
+      Remove-Item -Path "#{lure_msc}" -Force -ErrorAction Ignore
+    name: powershell
+- name: Execution From the INetCache Folder by Explorer
+  auto_generated_guid: 92909e90-7445-426f-ac96-0c11066b12dd
+  description: |
+    Emulates a user opening a downloaded file from the browser cache (`INetCache\IE`), which is where Internet Explorer and
+    legacy WebDAV and Internet Shortcut downloads of CVE-2024-21412 style chains land and run from. The test copies the
+    harmless `whoami.exe` into an `INetCache\IE\<id>` folder under a lure-like name and opens it with `explorer.exe`, so that
+    the copy is started with Explorer as its parent. Cleanup deletes the folder.
+    Sigma rule: Suspicious Execution From INetCache Folder (a9957f8e-f2de-466c-850a-40fa0edfb714).
+    References: https://www.trendmicro.com/en_us/research/24/b/cve202421412-water-hydra-targets-traders-with-windows-defender-s.html and https://github.com/elastic/detection-rules/blob/f4ef34b1c996da53880053dd497ca546c1b0bbfa/rules/windows/initial_access_execution_from_inetcache.toml
+  supported_platforms:
+  - windows
+  input_arguments:
+    cache_dir:
+      description: Folder below INetCache\IE that receives the executable.
+      type: path
+      default: $env:LOCALAPPDATA\Microsoft\Windows\INetCache\IE\ATOMIC01
+    source_exe:
+      description: Harmless binary that is copied and started.
+      type: path
+      default: C:\Windows\System32\whoami.exe
+  executor:
+    command: |
+      New-Item -ItemType Directory -Path "#{cache_dir}" -Force | Out-Null
+      Copy-Item -Path "#{source_exe}" -Destination "#{cache_dir}\atomic_invoice.exe" -Force
+      Start-Process -FilePath explorer.exe -ArgumentList "`"#{cache_dir}\atomic_invoice.exe`""
+      Start-Sleep -Seconds 5
+    cleanup_command: |
+      Remove-Item -Path "#{cache_dir}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
