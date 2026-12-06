@@ -1,0 +1,36 @@
+---
+attack_technique: T1219.002
+display_name: "Remote Access Tools: Remote Desktop Software"
+
+atomic_tests:
+- name: ScreenConnect Client Started With a Relay IP Address or a Tunnel Domain
+  auto_generated_guid: c8fd3f62-48c5-5a19-831e-1ed8b3159fd2
+  description: |
+    The ScreenConnect client that attackers deploy through a malicious session link starts with a command line such as `ScreenConnect.ClientService.exe "?e=Access&y=Guest&h=<relay>&p=<port>&s=<session>&k=<key>"`. A raw IPv4 relay address or a tunnelling service domain (`trycloudflare.com`, `ngrok`) instead of a ScreenConnect cloud host name marks an attacker-operated relay.
+    The test does not install or run ScreenConnect and makes no network connection: it copies the harmless `hostname.exe` to `ScreenConnect.ClientService.exe` and starts it twice with such a command line (a documentation-range IPv4 address, then a `trycloudflare.com` host name). The stub ignores the argument. Cleanup removes the copy.
+    Exercises the Sigma rule "Remote Access Tool - Potential ScreenConnect Rogue Relay By IP Address Or Tunnel Domain".
+    References: https://www.cisa.gov/news-events/cybersecurity-advisories/aa23-025a and https://github.com/elastic/detection-rules/blob/f4ef34b1c996da53880053dd497ca546c1b0bbfa/rules/windows/command_and_control_newly_observed_screenconnect_host_server.toml
+  supported_platforms:
+  - windows
+  input_arguments:
+    work_dir:
+      description: Directory holding the renamed copy of hostname.exe.
+      type: path
+      default: $env:TEMP\AtomicScreenConnect
+    relay_ip:
+      description: IPv4 relay address, an address of the documentation range that is never routed.
+      type: string
+      default: '192.0.2.10'
+    relay_tunnel:
+      description: Tunnel domain used as relay host.
+      type: string
+      default: atomic-test.trycloudflare.com
+  executor:
+    command: |
+      New-Item -Path "#{work_dir}" -ItemType Directory -Force | Out-Null
+      Copy-Item -Path "$env:windir\System32\hostname.exe" -Destination "#{work_dir}\ScreenConnect.ClientService.exe" -Force
+      Start-Process -FilePath "#{work_dir}\ScreenConnect.ClientService.exe" -ArgumentList '"?e=Access&y=Guest&h=#{relay_ip}&p=8041&s=00000000-0000-0000-0000-000000000000&k=ATOMIC"' -WindowStyle Hidden -Wait
+      Start-Process -FilePath "#{work_dir}\ScreenConnect.ClientService.exe" -ArgumentList '"?e=Access&y=Guest&h=#{relay_tunnel}&p=443&s=00000000-0000-0000-0000-000000000000&k=ATOMIC"' -WindowStyle Hidden -Wait
+    cleanup_command: |
+      Remove-Item -Path "#{work_dir}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
