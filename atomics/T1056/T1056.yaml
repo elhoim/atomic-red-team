@@ -1,0 +1,64 @@
+attack_technique: T1056
+display_name: "Input Capture"
+atomic_tests:
+- name: Hook PAM pam_get_authtok With A bpftrace Uprobe
+  auto_generated_guid: 56dc9cbe-b44a-4ba1-8244-312ace769524
+  description: |
+    Attaches a bpftrace uprobe to pam_get_authtok in the PAM library for five seconds. The probe only prints the name of the calling process and does not read or store
+    any credential, but the command line is the one used to capture passwords from authentication prompts (sudo, su, sshd, ...) with eBPF.
+    Exercises the Sigma rule "Suspicious eBPF Uprobe Targeting PAM Authentication Library" (proc_creation_lnx_bpf_pam_credential_hook.yml).
+  supported_platforms:
+  - linux
+  input_arguments:
+    libpam_path:
+      description: Path of the PAM shared library to probe
+      type: path
+      default: /lib/x86_64-linux-gnu/libpam.so.0
+  dependency_executor_name: sh
+  dependencies:
+  - description: |
+      bpftrace must be installed
+    prereq_command: |
+      command -v bpftrace >/dev/null
+    get_prereq_command: |
+      (apt-get install -y bpftrace || dnf install -y bpftrace || zypper --non-interactive install bpftrace) 2>/dev/null
+  - description: |
+      The PAM library must exist at the specified path (#{libpam_path})
+    prereq_command: |
+      test -e "#{libpam_path}"
+    get_prereq_command: |
+      echo "Set libpam_path to the location of libpam.so.0 on this distribution (for example /usr/lib64/libpam.so.0)"
+  executor:
+    name: sh
+    elevation_required: true
+    command: |
+      sudo timeout 5 bpftrace -e 'uprobe:#{libpam_path}:pam_get_authtok { printf("pam_get_authtok called by %s\n", comm); }' || true
+    cleanup_command: |
+      sudo pkill -x bpftrace || true
+- name: Run A Renamed Binary Named pamspy
+  auto_generated_guid: 89744edc-ce38-43f5-9cbb-f9dc2ad9d598
+  description: |
+    Copies a benign binary (/bin/true) to a file named pamspy and runs it with the arguments of the pamspy PAM credential dumper (-p <libpam> -d <output file>).
+    pamspy is a public tool that hooks the PAM library with eBPF to dump the passwords typed on the host. This test only executes a process with the image name
+    and does not hook anything or write the output file.
+    Exercises the second branch (Image ending in /pamspy) of the Sigma rule "Suspicious eBPF Uprobe Targeting PAM Authentication Library" (proc_creation_lnx_bpf_pam_credential_hook.yml).
+  supported_platforms:
+  - linux
+  input_arguments:
+    stub_dir:
+      description: Directory that receives the renamed copy of /bin/true
+      type: path
+      default: /tmp/atomic-red-team-t1056
+    libpam_path:
+      description: Library path passed to the stub as the -p argument
+      type: path
+      default: /lib/x86_64-linux-gnu/libpam.so.0
+  executor:
+    name: sh
+    elevation_required: false
+    command: |
+      mkdir -p "#{stub_dir}"
+      cp -L /bin/true "#{stub_dir}/pamspy"
+      "#{stub_dir}/pamspy" -p "#{libpam_path}" -d "#{stub_dir}/creds.txt"
+    cleanup_command: |
+      rm -rf "#{stub_dir}"
