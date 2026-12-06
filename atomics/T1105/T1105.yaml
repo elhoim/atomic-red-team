@@ -1302,3 +1302,28 @@ atomic_tests:
     elevation_required: false
     command: |
       kubectl run #{pod_name} --image=#{image_name} --restart=Never --rm -it -- curl -ksL #{remote_url}
+- name: Run A Renamed Binary Named proot And A freeroot root.sh Script
+  auto_generated_guid: 79591b5d-90f1-4bab-801a-886c4c389945
+  description: |
+    Copies a benign binary (/bin/true) to a file named proot and runs it with proot arguments (`-r <rootfs> /bin/sh`), then runs a stub script at
+    `.../freeroot/root.sh`, the path of the "freeroot" script that downloads and starts proot to get a fake root filesystem without privileges.
+    No download happens and no filesystem is changed.
+    Exercises both branches of the Sigma rule "Potential Bring Your Own Filesystem Via PRoot Execution" (proc_creation_lnx_proot_execution.yml).
+  supported_platforms:
+  - linux
+  input_arguments:
+    stub_dir:
+      description: Directory that receives the stand-ins
+      type: path
+      default: /tmp/atomic-red-team-proot
+  executor:
+    name: sh
+    elevation_required: false
+    command: |
+      mkdir -p "#{stub_dir}/rootfs" "#{stub_dir}/freeroot"
+      cp -L /bin/true "#{stub_dir}/proot"
+      "#{stub_dir}/proot" -r "#{stub_dir}/rootfs" /bin/sh
+      printf '#!/bin/sh\necho "Atomic Red Team freeroot stand-in"\n' > "#{stub_dir}/freeroot/root.sh"
+      sh "#{stub_dir}/freeroot/root.sh"
+    cleanup_command: |
+      rm -rf "#{stub_dir}"
