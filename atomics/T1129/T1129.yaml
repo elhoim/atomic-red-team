@@ -100,5 +100,10 @@ atomic_tests:
       ls -l "#{work_dir}/#{so_name}"
     cleanup_command: |
       redis-cli -s "#{work_dir}/redis.sock" shutdown nosave 2>/dev/null || true
-      [ -f "#{work_dir}/redis.pid" ] && kill "$(cat "#{work_dir}/redis.pid")" 2>/dev/null
-      if [ -d "#{work_dir}" ] && [ ! -L "#{work_dir}" ] && [ -O "#{work_dir}" ]; then rm -rf "#{work_dir}"; fi
+      if [ -d "#{work_dir}" ] && [ ! -L "#{work_dir}" ] && [ -O "#{work_dir}" ]; then
+        if [ -f "#{work_dir}/redis.pid" ] && [ ! -L "#{work_dir}/redis.pid" ] && [ -O "#{work_dir}/redis.pid" ]; then
+          pid="$(cat "#{work_dir}/redis.pid")"
+          case "$pid" in ''|*[!0-9]*) ;; *) case "$(ps -p "$pid" -o comm= 2>/dev/null)" in redis-*) kill "$pid" 2>/dev/null ;; esac ;; esac
+        fi
+        rm -rf "#{work_dir}"
+      fi
