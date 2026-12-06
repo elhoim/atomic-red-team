@@ -207,3 +207,37 @@ atomic_tests:
       reg delete HKCU\Software\Microsoft\Office\16.0\Word\Options /v STARTUP-PATH /f
     name: command_prompt
     elevation_required: true
+- name: GNOME Terminal Profile Custom Command Set With dconf
+  auto_generated_guid: 8443177a-f484-4bf8-9caf-9a1c6304ad9f
+  description: |
+    Writes the `custom-command` key of a GNOME Terminal profile with `dconf write`, so that the terminal runs the command whenever a window with that profile opens
+    (a user-level persistence method). The command is /usr/bin/true, and `use-custom-command` is not enabled, so nothing runs. The write goes through a private
+    session bus (dbus-run-session), so no desktop session is needed. The key is reset by the cleanup command.
+    Exercises the Sigma rule "GNOME Terminal Profile Custom Command Set Via Dconf Or Gsettings" (proc_creation_lnx_gnome_terminal_custom_command.yml).
+  supported_platforms:
+  - linux
+  input_arguments:
+    profile_id:
+      description: GNOME Terminal profile identifier (a UUID that does not need to exist)
+      type: string
+      default: b1dcc9dd-5262-4d8d-a863-c897e6d979b9
+    custom_command:
+      description: Command stored in the profile
+      type: path
+      default: /usr/bin/true
+  dependency_executor_name: sh
+  dependencies:
+  - description: |
+      dconf and dbus-run-session must be installed
+    prereq_command: |
+      command -v dconf >/dev/null && command -v dbus-run-session >/dev/null
+    get_prereq_command: |
+      (apt-get install -y dconf-cli dconf-service dbus-daemon || dnf install -y dconf dbus-daemon || zypper --non-interactive install dconf dbus-1) 2>/dev/null
+  executor:
+    name: sh
+    elevation_required: false
+    command: |
+      dbus-run-session -- dconf write /org/gnome/terminal/legacy/profiles:/:#{profile_id}/custom-command "'#{custom_command}'"
+      dbus-run-session -- dconf read /org/gnome/terminal/legacy/profiles:/:#{profile_id}/custom-command
+    cleanup_command: |
+      dbus-run-session -- dconf reset -f /org/gnome/terminal/legacy/profiles:/:#{profile_id}/
