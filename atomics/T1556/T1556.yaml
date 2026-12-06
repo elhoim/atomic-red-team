@@ -1,0 +1,24 @@
+attack_technique: T1556
+display_name: "Modify Authentication Process"
+atomic_tests:
+- name: Append A Comment To /etc/nsswitch.conf
+  auto_generated_guid: c1bd1d2e-d864-44dd-92a7-e8f07918d6c3
+  description: |
+    Appends a comment line to /etc/nsswitch.conf with tee. The Name Service Switch file selects the modules used to resolve users, groups and hosts, and adding a
+    malicious module there is a persistence and credential access technique. The comment changes no behaviour, and the cleanup command removes it.
+    Exercises the Sigma rule "Potential Persistence Via Linux Name Service Switch Configuration Modification" (file_event_lnx_nsswitch_conf_modification.yml).
+    Requires a file event source that logs writes to /etc/nsswitch.conf with the writing process image.
+  supported_platforms:
+  - linux
+  input_arguments:
+    marker:
+      description: Comment line appended to the file
+      type: string
+      default: "# Atomic Red Team T1556 test"
+  executor:
+    name: sh
+    elevation_required: true
+    command: |
+      echo "#{marker}" | sudo tee -a /etc/nsswitch.conf
+    cleanup_command: |
+      sudo sed -i "\|^#{marker}$|d" /etc/nsswitch.conf
