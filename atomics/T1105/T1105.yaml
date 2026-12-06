@@ -1320,10 +1320,11 @@ atomic_tests:
     name: sh
     elevation_required: false
     command: |
-      mkdir -p "#{stub_dir}/rootfs" "#{stub_dir}/freeroot"
+      mkdir -m 700 "#{stub_dir}" || exit 1
+      mkdir "#{stub_dir}/rootfs" "#{stub_dir}/freeroot"
       cp -L /bin/true "#{stub_dir}/proot"
       "#{stub_dir}/proot" -r "#{stub_dir}/rootfs" /bin/sh
       printf '#!/bin/sh\necho "Atomic Red Team freeroot stand-in"\n' > "#{stub_dir}/freeroot/root.sh"
       sh "#{stub_dir}/freeroot/root.sh"
     cleanup_command: |
-      rm -rf "#{stub_dir}"
+      if [ -d "#{stub_dir}" ] && [ ! -L "#{stub_dir}" ] && [ -O "#{stub_dir}" ]; then rm -rf "#{stub_dir}"; fi
