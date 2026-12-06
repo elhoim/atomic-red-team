@@ -56,3 +56,37 @@ atomic_tests:
       reg delete "HKEY_CURRENT_USER\Software\Microsoft\Terminal Server Client\Default\Addins\#{Subkey_Added}" /f      
     name: command_prompt
     elevation_required: true
+- name: servercoreshelllaunch.bat Created in System32
+  auto_generated_guid: f5989a15-0f72-4b01-9eb8-07cf7024ab92
+  description: |
+    Creates `C:\Windows\System32\servercoreshelllaunch.bat`, the batch file that Server Core runs when the interactive shell starts, a persistence location that only servicing components should write.
+    The file normally exists on Server Core only. The test refuses to run when the file already exists (it never overwrites or takes ownership of a real one) and the cleanup deletes the file it created.
+    The batch file only contains a comment.
+    Sigma rule exercised: Potential Persistence Via servercoreshelllaunch.bat Modification (file_event_win_servercoreshelllaunch_bat_modification).
+  supported_platforms:
+  - windows
+  input_arguments:
+    bat_path:
+      description: "Path of the batch file"
+      type: path
+      default: "C:\\Windows\\System32\\servercoreshelllaunch.bat"
+  dependency_executor_name: powershell
+  dependencies:
+  - description: |
+      The file must not exist so that the test never alters a real servercoreshelllaunch.bat
+    prereq_command: |
+      if (Test-Path "#{bat_path}") { exit 1 } else { exit 0 }
+    get_prereq_command: |
+      Write-Host "#{bat_path} already exists (Server Core). Do not run this test on a host that uses it."
+  executor:
+    command: |
+      if (Test-Path "#{bat_path}") { Write-Host "#{bat_path} exists, not touching it"; exit 1 }
+      Set-Content -Path "#{bat_path}" -Value "@echo off`r`nrem Atomic Red Team T1547 test"
+      Set-Content -Path "$env:TEMP\T1547_servercoreshelllaunch_created.txt" -Value "created"
+    cleanup_command: |
+      if (Test-Path "$env:TEMP\T1547_servercoreshelllaunch_created.txt") {
+        Remove-Item -Path "#{bat_path}" -Force -ErrorAction Ignore
+        Remove-Item -Path "$env:TEMP\T1547_servercoreshelllaunch_created.txt" -Force -ErrorAction Ignore
+      }
+    name: powershell
+    elevation_required: true
