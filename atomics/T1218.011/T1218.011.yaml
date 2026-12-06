@@ -358,3 +358,26 @@ atomic_tests:
     name: powershell
     elevation_required: false
   
+- name: Rundll32 Execution of a Non-DLL File From ProgramData (Qakbot Style)
+  auto_generated_guid: f39fad8d-3ee6-5951-b3b7-bced29e0df4a
+  description: |
+    Qakbot payloads are DLLs with a fake extension (`.dat`, `.png`, `.jpg`) dropped under `C:\ProgramData`, `C:\Users\Public` or the user profile, and started from a script host with `rundll32.exe <path>,<export>`.
+    The test writes a placeholder file with a `.dat` extension to `C:\ProgramData` and starts `rundll32.exe` on it from PowerShell. rundll32 cannot load the file (it may show an error dialog, so the test ends the process after a few seconds); the process creation event is what is tested. Cleanup removes the file.
+    Exercises the Sigma rule "Qakbot Rundll32 Fake DLL Extension Execution".
+    References: https://github.com/pr0xylife/Qakbot/
+  supported_platforms:
+  - windows
+  input_arguments:
+    fake_dll:
+      description: Placeholder file with a non-DLL extension, it must be in one of the paths listed by the rule.
+      type: path
+      default: C:\ProgramData\atomic_qakbot.dat
+  executor:
+    command: |
+      Set-Content -Path "#{fake_dll}" -Value "atomic placeholder, not a library"
+      $p = Start-Process -FilePath "rundll32.exe" -ArgumentList "#{fake_dll},DllRegisterServer" -PassThru
+      Start-Sleep -Seconds 3
+      if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+    cleanup_command: |
+      Remove-Item -Path "#{fake_dll}" -Force -ErrorAction Ignore
+    name: powershell
