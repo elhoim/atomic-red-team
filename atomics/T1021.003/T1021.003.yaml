@@ -62,3 +62,29 @@ atomic_tests:
     name: powershell
     cleanup_command: |
       Remove-Item 'C:\users\#{user}\AppData\local\Microsoft\WindowsApps\foxprow.exe'
+- name: Script Host Started by a Process Named explorer.exe With the -Embedding Flag (DCOM Lateral Movement Style)
+  auto_generated_guid: 14392cf8-d786-502c-9630-c32ece69bb9b
+  description: |
+    Lateral movement over DCOM with the `ShellWindows` or `ShellBrowserWindow` objects makes the remote `explorer.exe -Embedding` process the parent of the attacker command (T1021.003).
+    The test reproduces that process tree locally without DCOM: a copy of the harmless `cmd.exe` named `explorer.exe` in a temporary directory is started with `-Embedding` in its command line, and it starts `powershell.exe -NoProfile -Command hostname` as its child. The copy is not the real `C:\Windows\explorer.exe`, so the rule's exclusion for the Explorer host factories does not apply. Cleanup removes the directory.
+    Exercises the Sigma rule "Potential DCOM Lateral Movement - Script Host Spawned By Explorer Started With Embedding Flag".
+    References: https://enigma0x3.net/2017/01/23/lateral-movement-via-dcom-round-2/ and https://github.com/elastic/detection-rules/blob/f4ef34b1c996da53880053dd497ca546c1b0bbfa/rules/windows/initial_access_via_explorer_suspicious_child_parent_args.toml
+  supported_platforms:
+  - windows
+  input_arguments:
+    work_dir:
+      description: Directory holding the renamed copy of cmd.exe.
+      type: path
+      default: $env:TEMP\AtomicExplorerEmbedding
+    child_command:
+      description: Command run by the PowerShell child.
+      type: string
+      default: hostname
+  executor:
+    command: |
+      New-Item -Path "#{work_dir}" -ItemType Directory -Force | Out-Null
+      Copy-Item -Path "$env:windir\System32\cmd.exe" -Destination "#{work_dir}\explorer.exe" -Force
+      Start-Process -FilePath "#{work_dir}\explorer.exe" -ArgumentList '/c echo -Embedding>nul & powershell.exe -NoProfile -Command #{child_command}' -WindowStyle Hidden -Wait
+    cleanup_command: |
+      Remove-Item -Path "#{work_dir}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
