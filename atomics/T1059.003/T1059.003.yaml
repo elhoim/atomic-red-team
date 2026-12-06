@@ -151,3 +151,38 @@ atomic_tests:
     cleanup_command: del "#{script_name}.vbs" >nul 2>&1
     name: command_prompt
     elevation_required: true
+- name: Child Process of a Binary Named Veeam.Backup.MountService.exe (CVE-2024-40711 Style)
+  auto_generated_guid: 45eacb75-ccf1-5b3d-99e1-fd95daedca59
+  description: |
+    The exploitation of Veeam Backup & Replication CVE-2024-40711 makes `Veeam.Backup.MountService.exe` start `net.exe` to create a local administrator account and add it to the Administrators group.
+    The test does not exploit anything and does not create an account: it copies the harmless `cmd.exe` to a file named `Veeam.Backup.MountService.exe` and runs it with `/c net.exe user`, which only lists the local accounts. Veeam does not need to be installed. Cleanup removes the copy.
+    Exercises the Sigma rule "Suspicious Child Process Of Veeam Backup Mount Service - CVE-2024-40711 Exploitation".
+    References: https://www.veeam.com/kb4649 and https://www.zscaler.com/resources/industry-reports/red-canary-2026-threat-detection-report.pdf
+  supported_platforms:
+  - windows
+  input_arguments:
+    work_dir:
+      description: Directory holding the renamed copy of cmd.exe.
+      type: path
+      default: $env:TEMP\AtomicVeeam
+  executor:
+    command: |
+      New-Item -Path "#{work_dir}" -ItemType Directory -Force | Out-Null
+      Copy-Item -Path "$env:windir\System32\cmd.exe" -Destination "#{work_dir}\Veeam.Backup.MountService.exe" -Force
+      Start-Process -FilePath "#{work_dir}\Veeam.Backup.MountService.exe" -ArgumentList "/c $env:windir\System32\net.exe user" -WindowStyle Hidden -Wait
+    cleanup_command: |
+      Remove-Item -Path "#{work_dir}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+- name: Cmd.exe Command Line With Path Traversal
+  auto_generated_guid: 3792b290-2485-5f2d-852a-0f76e013df02
+  description: |
+    Runs a command through `cmd.exe /c` with a path that goes up two directory levels with `/../../` before reaching the target binary. The traversal sequence is used to bypass path-based allow lists and to obfuscate the executed file (it is seen in exploitation of web applications that pass the command line to `cmd.exe`).
+    The command resolves to `C:\Windows\System32\whoami.exe`, so the only effect is printing the current user.
+    Exercises the Sigma rule "Potential CommandLine Path Traversal Via Cmd.EXE".
+    References: https://hackingiscool.pl/cmdhijack-command-argument-confusion-with-path-traversal-in-cmd-exe/ and https://twitter.com/Oddvarmoe/status/1270633613449723905
+  supported_platforms:
+  - windows
+  executor:
+    command: |
+      cmd.exe /c C:/Windows/System32/../../Windows/System32/whoami.exe
+    name: command_prompt
