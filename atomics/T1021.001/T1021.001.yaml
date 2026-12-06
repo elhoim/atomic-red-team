@@ -107,3 +107,19 @@ atomic_tests:
     cleanup_command: |
       reg add "HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" /v UserAuthentication /d #{Default_UserAuthentication} /t REG_DWORD -f >nul 2>&1
     name: command_prompt
+- name: Load mstscax.dll into PowerShell (RDP ActiveX Client Library Load)
+  auto_generated_guid: 255439e2-b729-409b-a2c1-2697d999b3f8
+  description: |
+    Emulates the RDP client library load of tools such as SharpRDP, which use the `mstscax.dll` ActiveX control from a process other than `mstsc.exe`.
+    The test loads `mstscax.dll` into the PowerShell process by instantiating the `MsTscAx.MsTscAx` COM class and, as a fallback, by calling `LoadLibrary`. No connection is made.
+    Sysmon image load events (event ID 7) must be collected.
+    Exercises the Sigma rule "Potential RDP Lateral Movement Tooling - Mstscax.DLL Loaded By Uncommon Process" (id 5faeed98-ad94-42f5-a146-7495d583205a).
+    References: https://www.elastic.co/security-labs/hunting-for-lateral-movement-using-event-query-language and https://github.com/0xthirteen/SharpRDP/blob/0a2de235e46538b738ad518587c189a8e46e4413/README.md
+  supported_platforms:
+  - windows
+  executor:
+    command: |
+      try { $rdp = New-Object -ComObject MsTscAx.MsTscAx; [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($rdp) } catch { Write-Host "COM class not created: $_" }
+      Add-Type -Namespace Atomic -Name Loader -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr LoadLibrary(string name);'
+      [Atomic.Loader]::LoadLibrary("mstscax.dll") | Out-Null
+    name: powershell
