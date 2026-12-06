@@ -67,13 +67,21 @@ atomic_tests:
       type: path
       default: /tmp/atomic-red-team-php-stub
     webroot:
-      description: Directory (created and removed by the test) that receives the file; its path must contain /var/www/
+      description: Directory that receives the file; it must not exist yet, the test creates it (mode 755, root) and cleanup removes it; its path must contain /var/www/
       type: path
       default: /var/www/atomic-red-team
     file_name:
       description: Tunnel web shell file name
       type: string
       default: tunnel.php
+  dependency_executor_name: sh
+  dependencies:
+  - description: |
+      The parent of the web root (/var/www) must exist and the web root itself must not exist yet (#{webroot})
+    prereq_command: |
+      test -d "$(dirname "#{webroot}")" && test ! -e "#{webroot}"
+    get_prereq_command: |
+      sudo mkdir -p "$(dirname "#{webroot}")"
   executor:
     name: sh
     elevation_required: true
@@ -81,12 +89,14 @@ atomic_tests:
       set -e
       sudo mkdir -m 700 "#{stub_dir}"
       sudo install -m 0755 -o root -g root /bin/bash "#{stub_dir}/php"
-      sudo mkdir -p "#{webroot}"
-      sudo "#{stub_dir}/php" -c 'echo "<?php // Atomic Red Team stand-in, not a web shell ?>" > "#{webroot}/#{file_name}"'
+      sudo mkdir -m 755 "#{webroot}"
+      sudo "#{stub_dir}/php" -c 'set -C; echo "<?php // Atomic Red Team stand-in, not a web shell ?>" > "#{webroot}/#{file_name}"'
     cleanup_command: |
-      sudo rm -f "#{webroot}/#{file_name}"
-      sudo rmdir "#{webroot}" 2>/dev/null || true
-      if [ -d "#{stub_dir}" ] && [ ! -L "#{stub_dir}" ]; then sudo rm -rf "#{stub_dir}"; fi
+      if [ -d "#{webroot}" ] && [ ! -L "#{webroot}" ] && [ "$(stat -c %U "#{webroot}")" = root ]; then
+        sudo rm -f "#{webroot}/#{file_name}"
+        sudo rmdir "#{webroot}" 2>/dev/null || true
+      fi
+      if [ -d "#{stub_dir}" ] && [ ! -L "#{stub_dir}" ] && [ "$(stat -c %U "#{stub_dir}")" = root ]; then sudo rm -rf "#{stub_dir}"; fi
 - name: Linux - Outbound TCP Connection To The Ligolo-ng Default Proxy Port
   auto_generated_guid: ecfd7f7c-cf76-43ae-9947-49954432327c
   description: |
