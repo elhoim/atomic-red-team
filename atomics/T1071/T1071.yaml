@@ -33,3 +33,55 @@ atomic_tests:
     command: |
       #{client_path} #{server_ip} --port #{server_port}
     name: powershell
+- name: Gsocket and Qsocket Netcat Execution (gs-netcat and qs-netcat Command Lines)
+  auto_generated_guid: 8be7437f-e506-4875-b861-5a63d59181ba
+  description: |
+    Emulates the execution of the Global Socket (`gs-netcat`) and QSocket (`qs-netcat`) tools, which tunnel a shell through a public relay network.
+    The test runs a harmless copy of `cmd.exe` named `gs-netcat.exe` (the image name branch), and `cmd.exe` with a command line holding the listen (`-l`), interactive (`-i`)
+    and secret (`-s`) switches of these tools (the command line branch). Neither the tools nor any network connection is involved. Cleanup deletes the copy.
+    Exercises the Sigma rule "Suspicious Global Socket Or QSocket Netcat Execution" (id 2a5742d2-0f49-4881-8cea-a94cf5c95260).
+    References: https://github.com/LOTTunnels/LOTTunnels.github.io/blob/d6fc42602ff543595b49b6f735f1e353be66bc35/_lottunnels/Binaries/gsocket.md and https://github.com/LOTTunnels/LOTTunnels.github.io/blob/d6fc42602ff543595b49b6f735f1e353be66bc35/_lottunnels/Binaries/qsocket.md
+  supported_platforms:
+  - windows
+  input_arguments:
+    tool_copy:
+      description: Path of the renamed copy of cmd.exe that stands in for gs-netcat.
+      type: path
+      default: C:\Users\Public\gs-netcat.exe
+    secret:
+      description: Value passed to the -s switch.
+      type: string
+      default: atomic-test-secret
+  executor:
+    command: |
+      copy /Y %windir%\System32\cmd.exe "#{tool_copy}"
+      "#{tool_copy}" /c exit
+      cmd.exe /c echo gs-netcat -s #{secret} -l -i
+    cleanup_command: |
+      del /F /Q "#{tool_copy}" >nul 2>&1
+    name: command_prompt
+- name: DNS Queries for Gsocket and Qsocket Relay Domains
+  auto_generated_guid: 725356a4-5f88-4729-8cc9-ee17a77c1ff3
+  description: |
+    Emulates the relay lookups of the Global Socket and QSocket tools, which resolve names under `gs.thc.org`, `gsocket.io` and `qsocket.io`.
+    PowerShell resolves one name under each domain. The queries are sent to the DNS server given in the `dns_server` argument, the loopback address by default,
+    so no query leaves the host; the Windows DNS client still records the query name for Sysmon event 22.
+    Exercises the Sigma rule "Suspicious DNS Query To Global Socket Or QSocket Relay Network" (id a8f89874-7047-4b40-9308-2a2a6bec84fc).
+    References: https://github.com/LOTTunnels/LOTTunnels.github.io/blob/d6fc42602ff543595b49b6f735f1e353be66bc35/_lottunnels/Binaries/gsocket.md and https://github.com/LOTTunnels/LOTTunnels.github.io/blob/d6fc42602ff543595b49b6f735f1e353be66bc35/_lottunnels/Binaries/qsocket.md
+  supported_platforms:
+  - windows
+  input_arguments:
+    dns_server:
+      description: DNS server that receives the queries, the loopback address keeps them on the host.
+      type: string
+      default: 127.0.0.1
+    relay_names:
+      description: Comma separated names to resolve.
+      type: string
+      default: atomic.gs.thc.org,atomic.gsocket.io,atomic.qsocket.io
+  executor:
+    command: |
+      foreach ($name in "#{relay_names}".Split(',')) {
+        Resolve-DnsName -Name $name -Server "#{dns_server}" -DnsOnly -QuickTimeout -ErrorAction Ignore | Out-Null
+      }
+    name: powershell
