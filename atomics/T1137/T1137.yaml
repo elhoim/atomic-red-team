@@ -20,3 +20,119 @@ atomic_tests:
       reg delete "HKEY_CURRENT_USER\Software\Microsoft\Office\16.0\Outlook\Security" /v Level /f >nul 2>&1
       del %APPDATA%\Microsoft\Outlook\VbaProject.OTM >nul 2>&1
     name: command_prompt
+- name: VBA Monitors and VBE Add-in Registry Persistence
+  auto_generated_guid: 55c27364-5d4f-40a8-a507-3e9c1a55552a
+  description: |
+    Emulates Office persistence through the VBA registry locations: a value under `HKCU\SOFTWARE\Microsoft\VBA\Monitors` (the VBA monitor COM object loaded by Office applications)
+    and an enabled `LoadBehavior` value for a VBE add-in under `HKCU\Software\Microsoft\VBA\VBE\6.0\Addins`. Office is not required, nothing is loaded. Cleanup removes the keys created by the test.
+    Exercises the Sigma rule "Potential Persistence Via VBA Monitors Or VBE Add-In Registry Keys" (id 2de28e1a-1cee-4d50-b8b4-3bba839905a3).
+    References: https://www.hexacorn.com/blog/2014/01/10/beyond-good-ol-run-key-part-6-2/ and https://www.hexacorn.com/blog/2016/10/21/beyond-good-ol-run-key-part-48/
+  supported_platforms:
+  - windows
+  input_arguments:
+    monitor_value_name:
+      description: Name of the value written under VBA Monitors.
+      type: string
+      default: AtomicMonitor
+    monitor_clsid:
+      description: Data of the VBA Monitors value, a COM class identifier that does not exist.
+      type: string
+      default: '{00000000-0000-4000-8000-0000000A7002}'
+    addin_name:
+      description: Name of the throwaway VBE add-in key.
+      type: string
+      default: Atomic.Addin
+  executor:
+    command: |
+      $made = @()
+      function Ensure-Key($p) { if (-not (Test-Path -LiteralPath $p)) { Ensure-Key (Split-Path $p -Parent); New-Item -Path $p | Out-Null; $script:made += $p } }
+      $monitors = "HKCU:\SOFTWARE\Microsoft\VBA\Monitors"
+      Ensure-Key $monitors
+      New-ItemProperty -LiteralPath $monitors -Name "#{monitor_value_name}" -Value "#{monitor_clsid}" -PropertyType String -Force | Out-Null
+      $addin = "HKCU:\Software\Microsoft\VBA\VBE\6.0\Addins\#{addin_name}"
+      Ensure-Key $addin
+      New-ItemProperty -LiteralPath $addin -Name "LoadBehavior" -Value 3 -PropertyType DWord -Force | Out-Null
+      $made | Set-Content "$env:TEMP\atomic_vba_created.txt"
+    cleanup_command: |
+      $f = "$env:TEMP\atomic_vba_created.txt"
+      Remove-ItemProperty -LiteralPath "HKCU:\SOFTWARE\Microsoft\VBA\Monitors" -Name "#{monitor_value_name}" -Force -ErrorAction Ignore
+      if (Test-Path $f) { Get-Content $f | ForEach-Object { Remove-Item -LiteralPath $_ -Recurse -Force -ErrorAction Ignore }; Remove-Item $f -Force -ErrorAction Ignore }
+    name: powershell
+- name: Simple MAPI Provider DLL Registration from an Uncommon Location
+  auto_generated_guid: ff0abaf3-de40-4e94-be3b-dcccf8792f5a
+  description: |
+    Emulates persistence or code execution through a Simple MAPI provider: a mail client registered under `HKLM\SOFTWARE\Clients\Mail\<name>` whose `DLLPath` value
+    points to a library outside the protected system and program directories. The library does not exist. Cleanup removes the key created by the test.
+    Exercises the Sigma rule "Simple MAPI Provider DLL Registered From Uncommon Location" (id 7cbf71e1-1d9f-4378-a88f-c19f4435d60a).
+    References: https://www.hexacorn.com/blog/2013/09/19/beyond-good-ol-run-key-part-4/ and https://learn.microsoft.com/en-us/office/client-developer/outlook/mapi/how-to-choose-a-specific-version-of-mapi-to-load
+  supported_platforms:
+  - windows
+  input_arguments:
+    client_name:
+      description: Name of the throwaway mail client key.
+      type: string
+      default: AtomicMail
+    mapi_dll:
+      description: Value written to DLLPath, it must be outside the protected directories.
+      type: path
+      default: C:\Users\Public\atomic_mapi.dll
+  executor:
+    command: |
+      $made = @()
+      function Ensure-Key($p) { if (-not (Test-Path -LiteralPath $p)) { Ensure-Key (Split-Path $p -Parent); New-Item -Path $p | Out-Null; $script:made += $p } }
+      $key = "HKLM:\SOFTWARE\Clients\Mail\#{client_name}"
+      Ensure-Key $key
+      New-ItemProperty -LiteralPath $key -Name "DLLPath" -Value "#{mapi_dll}" -PropertyType String -Force | Out-Null
+      $made | Set-Content "$env:TEMP\atomic_mapi_created.txt"
+    cleanup_command: |
+      $f = "$env:TEMP\atomic_mapi_created.txt"
+      if (Test-Path $f) { Get-Content $f | ForEach-Object { Remove-Item -LiteralPath $_ -Recurse -Force -ErrorAction Ignore }; Remove-Item $f -Force -ErrorAction Ignore }
+    name: powershell
+    elevation_required: true
+- name: Office WWLIBcxm.dll Creation (Word Add-in Persistence)
+  auto_generated_guid: 747d2f38-ad42-4ee3-9a55-e34946e8efa7
+  description: |
+    Emulates the file artefact of the Word `WWLIBcxm.dll` persistence, where Word loads a library with that name from its installation folder at startup.
+    The test copies a harmless Windows library (`amsi.dll`) to a file named `WWLIBcxm.dll` in `C:\Users\Public`. Cleanup deletes the copy.
+    Exercises the Sigma rule "Potential Persistence Via Word WWLIBcxm DLL - File Creation" (id 853edd32-64a6-4d26-9d49-cb0b2fa9c365).
+    References: https://www.hexacorn.com/blog/2014/04/16/beyond-good-ol-run-key-part-10/
+  supported_platforms:
+  - windows
+  input_arguments:
+    dll_path:
+      description: Path of the WWLIBcxm.dll copy.
+      type: path
+      default: C:\Users\Public\WWLIBcxm.dll
+  executor:
+    command: |
+      Copy-Item "$env:windir\System32\amsi.dll" "#{dll_path}" -Force
+    cleanup_command: |
+      Remove-Item "#{dll_path}" -Force -ErrorAction Ignore
+    name: powershell
+- name: Office Word CxmDll Registry Value
+  auto_generated_guid: 492a4f47-1b72-4247-8adb-d3606a4465ec
+  description: |
+    Emulates the registry side of the Word `CxmDll` persistence: the `CxmDll` value under `HKCU\Software\Microsoft\Office\16.0\Word` that points Word at a library
+    to load at startup. Office is not required, nothing is loaded. Cleanup removes the value and the keys created by the test.
+    Exercises the Sigma rule "Potential Persistence Via Word CxmDll Registry Value" (id 87de5393-c7de-4b3d-b09a-1d6ff3f72e20).
+    References: https://www.hexacorn.com/blog/2014/04/16/beyond-good-ol-run-key-part-10/
+  supported_platforms:
+  - windows
+  input_arguments:
+    cxm_dll:
+      description: Value written to CxmDll, the library does not exist.
+      type: path
+      default: C:\Users\Public\atomic_cxm.dll
+  executor:
+    command: |
+      $made = @()
+      function Ensure-Key($p) { if (-not (Test-Path -LiteralPath $p)) { Ensure-Key (Split-Path $p -Parent); New-Item -Path $p | Out-Null; $script:made += $p } }
+      $key = "HKCU:\Software\Microsoft\Office\16.0\Word"
+      Ensure-Key $key
+      New-ItemProperty -LiteralPath $key -Name "CxmDll" -Value "#{cxm_dll}" -PropertyType String -Force | Out-Null
+      $made | Set-Content "$env:TEMP\atomic_cxmdll_created.txt"
+    cleanup_command: |
+      $f = "$env:TEMP\atomic_cxmdll_created.txt"
+      Remove-ItemProperty -LiteralPath "HKCU:\Software\Microsoft\Office\16.0\Word" -Name CxmDll -Force -ErrorAction Ignore
+      if (Test-Path $f) { Get-Content $f | ForEach-Object { Remove-Item -LiteralPath $_ -Recurse -Force -ErrorAction Ignore }; Remove-Item $f -Force -ErrorAction Ignore }
+    name: powershell
