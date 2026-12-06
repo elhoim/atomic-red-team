@@ -497,3 +497,26 @@ atomic_tests:
       #{soaphound_path} --user $(#{user})@$(#{domain}) --password #{password} --dc #{dc} --buildcache --cachefilename #{cachefilename}
     name: powershell
 
+- name: Exchange Set-CASMailbox ActiveSyncAllowedDeviceIDs Command Line (Stub)
+  auto_generated_guid: d6ff127c-dd11-4d2b-9aab-68139b0810fc
+  description: |
+    Emulates the Exchange mailbox access persistence technique in which an attacker registers their own device in `Set-CASMailbox -ActiveSyncAllowedDeviceIDs`.
+    No Exchange Server is needed: the test starts powershell.exe with a command line that defines a local stub function named `Set-CASMailbox` and calls it with
+    the `-ActiveSyncAllowedDeviceIDs` parameter. The stub only prints its arguments, nothing is changed in any mailbox.
+    Sigma rule exercised: Potential Mailbox Access Persistence Via Exchange ActiveSyncAllowedDeviceIDs (proc_creation_win_powershell_exchange_activesync_allowed_device_ids).
+  supported_platforms:
+  - windows
+  input_arguments:
+    mailbox:
+      description: "Mailbox identity passed to the stub"
+      type: string
+      default: "atomic.user"
+    device_id:
+      description: "Device ID passed to -ActiveSyncAllowedDeviceIDs"
+      type: string
+      default: "0123456789ABCDEF0123456789ABCDEF"
+  executor:
+    command: |
+      powershell.exe -NoProfile -Command "function Set-CASMailbox { param($Identity, $ActiveSyncAllowedDeviceIDs) Write-Output ('Stub: Set-CASMailbox -Identity ' + $Identity + ' -ActiveSyncAllowedDeviceIDs ' + $ActiveSyncAllowedDeviceIDs) }; Set-CASMailbox -Identity #{mailbox} -ActiveSyncAllowedDeviceIDs #{device_id}"
+    name: command_prompt
+    elevation_required: false
