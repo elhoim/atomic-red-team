@@ -163,3 +163,25 @@ atomic_tests:
       echo "" | "#{plink_file}" -batch "#{vm_host}" -ssh -l #{vm_user} -pw "#{vm_pass}" "for i in `vim-cmd vmsvc/getallvms | awk 'NR>1 {print $1}'`; do vim-cmd vmsvc/snapshot.removeall $i & done"
     name: command_prompt
     elevation_required: false
+- name: 'Files Named After Boot-Critical Files Written Under C:\Windows'
+  auto_generated_guid: fffb2010-abcc-421c-b163-7c7b3d069c18
+  description: |
+    Creates files named `bootmgr`, `ntoskrnl.exe`, `winload.efi` and `winload.exe` in a throwaway folder under `C:\Windows`, as
+    wipers do when they overwrite the boot chain. The real boot files are not touched. Cleanup removes the folder.
+    Sigma rule: Suspicious Boot-Critical File Created Or Overwritten Outside Of Windows Servicing.
+    Reference: https://learn.microsoft.com/en-us/troubleshoot/windows-client/performance/windows-boot-issues-troubleshooting
+  supported_platforms:
+  - windows
+  input_arguments:
+    work_dir:
+      description: 'Throwaway folder under C:\Windows; it must not be Temp, SystemTemp, WinSxS or SoftwareDistribution.'
+      type: path
+      default: 'C:\Windows\AtomicRedTeam'
+  executor:
+    command: |
+      New-Item -ItemType Directory -Path "#{work_dir}" -Force | Out-Null
+      foreach ($n in 'bootmgr','ntoskrnl.exe','winload.efi','winload.exe') { Set-Content -Path "#{work_dir}\$n" -Value 'Atomic Red Team test' }
+    cleanup_command: |
+      Remove-Item -Path "#{work_dir}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
