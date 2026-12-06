@@ -497,3 +497,266 @@ atomic_tests:
       #{soaphound_path} --user $(#{user})@$(#{domain}) --password #{password} --dc #{dc} --buildcache --cachefilename #{cachefilename}
     name: powershell
 
+- name: Rundll32 Spawns Command Shell via ShellExec_RunDLL
+  auto_generated_guid: b09d5849-63e7-43fb-99c0-044f6414d6eb
+  description: |
+    Uses the `ShellExec_RunDLL` export of shell32.dll to make `rundll32.exe` start `cmd.exe` as a child process.
+    No DLL payload is involved: the child runs a harmless command. The parent command line is
+    `rundll32.exe shell32.dll,ShellExec_RunDLL ...`, not one of the known benign `RunAsNewUser_RunDLL` or MSI custom action patterns.
+    Exercises the Sigma rule "Potential DLL Payload Execution - Command Shell Or PowerShell Spawned By Rundll32" (elhoim/sigma#295).
+    The existing T1218.011 test 2 only matches that rule when its `command_to_execute` input is changed to a shell.
+  supported_platforms:
+  - windows
+  input_arguments:
+    shell_command:
+      description: Command run by the cmd.exe child.
+      type: string
+      default: whoami
+  executor:
+    command: |
+      rundll32.exe shell32.dll,ShellExec_RunDLL cmd.exe /c #{shell_command}
+    name: command_prompt
+- name: Shell Child Process of a Renamed VS Code Extension Host
+  auto_generated_guid: c8e88eef-76f9-4a88-a89b-660aa1018cad
+  description: |
+    Copies `cmd.exe` to `Code.exe` in a temporary folder and runs it with a command line that contains `extensionHost`
+    and then a `cmd.exe` child: this emulates a malicious VS Code extension spawning a shell from the extension host
+    without installing VS Code. The stub is only a renamed benign system binary; nothing is installed.
+    Exercises the Sigma rule "Shell Or LOLBin Child Process Of VS Code Extension Host" (elhoim/sigma#272).
+  supported_platforms:
+  - windows
+  input_arguments:
+    stub_folder:
+      description: Folder where the stub Code.exe is created.
+      type: path
+      default: $env:TEMP\AtomicVSCodeHost
+  executor:
+    command: |
+      New-Item -ItemType Directory -Path "#{stub_folder}" -Force | Out-Null
+      Copy-Item "$env:windir\System32\cmd.exe" "#{stub_folder}\Code.exe" -Force
+      Start-Process -FilePath "#{stub_folder}\Code.exe" -ArgumentList '/c "cmd.exe /c echo AtomicTest extensionHost"' -Wait -NoNewWindow
+    cleanup_command: |
+      Remove-Item "#{stub_folder}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+- name: LOLBin Child Process of a Renamed TeamCity Java Process
+  auto_generated_guid: b95b4d71-7091-45a5-88aa-41c7c62bc954
+  description: |
+    Copies `cmd.exe` to `...\TeamCity\jre\bin\java.exe` in a temporary folder and runs it so that it launches `whoami.exe`.
+    This emulates the parent/child relationship of a JetBrains TeamCity server exploitation (the server JRE spawning
+    an uncommon child process) without installing TeamCity.
+    Exercises the Sigma rule "Potential JetBrains TeamCity Exploitation - Uncommon Child Process" (elhoim/sigma#267).
+  supported_platforms:
+  - windows
+  input_arguments:
+    stub_folder:
+      description: Root folder of the fake TeamCity installation.
+      type: path
+      default: $env:TEMP\AtomicTeamCity
+  executor:
+    command: |
+      New-Item -ItemType Directory -Path "#{stub_folder}\TeamCity\jre\bin" -Force | Out-Null
+      Copy-Item "$env:windir\System32\cmd.exe" "#{stub_folder}\TeamCity\jre\bin\java.exe" -Force
+      Start-Process -FilePath "#{stub_folder}\TeamCity\jre\bin\java.exe" -ArgumentList '/c whoami.exe' -Wait -NoNewWindow
+    cleanup_command: |
+      Remove-Item "#{stub_folder}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+- name: LOLBin Child Process of a Renamed Azure CustomScript Extension Handler
+  auto_generated_guid: 7a754111-50cb-4cc1-b19c-89435ab7226d
+  description: |
+    Copies `cmd.exe` to `CustomScriptHandler.exe` in a temporary folder and runs it so that it launches `whoami.exe`.
+    This emulates the Azure VM CustomScript extension handler running a discovery command on behalf of an attacker
+    with Azure control-plane access, without an Azure VM.
+    Exercises the Sigma rule "Potential Azure VM CustomScript Extension Abuse Via Child Process" (elhoim/sigma#263).
+  supported_platforms:
+  - windows
+  input_arguments:
+    stub_folder:
+      description: Folder where the stub CustomScriptHandler.exe is created.
+      type: path
+      default: $env:TEMP\AtomicCustomScript
+  executor:
+    command: |
+      New-Item -ItemType Directory -Path "#{stub_folder}" -Force | Out-Null
+      Copy-Item "$env:windir\System32\cmd.exe" "#{stub_folder}\CustomScriptHandler.exe" -Force
+      Start-Process -FilePath "#{stub_folder}\CustomScriptHandler.exe" -ArgumentList '/c whoami.exe' -Wait -NoNewWindow
+    cleanup_command: |
+      Remove-Item "#{stub_folder}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+- name: Webcam Capture API Declaration in a PowerShell Script
+  auto_generated_guid: 9e44742d-3205-440d-90a1-f5d0c2ed73f3
+  description: |
+    Declares the `capCreateCaptureWindowA` function of avicap32.dll through `Add-Type`, the way PowerShell webcam recorders
+    (for example Start-WebcamRecorder style scripts) reach the video capture API. The function is declared but never
+    called, so no camera is accessed and no hardware is required. The test is detected through PowerShell script block logging.
+    Exercises the Sigma rule "Potential Webcam Video Capture Via PowerShell Script" (elhoim/sigma#225).
+  supported_platforms:
+  - windows
+  executor:
+    command: |
+      $typeName = "AtomicWebcam" + [guid]::NewGuid().ToString("N")
+      Add-Type -MemberDefinition '[DllImport("avicap32.dll")] public static extern IntPtr capCreateCaptureWindowA(string lpszWindowName, int dwStyle, int x, int y, int nWidth, int nHeight, IntPtr hwndParent, int nID);' -Name $typeName -Namespace AtomicTest
+      Write-Host "avicap32 capCreateCaptureWindowA declared as AtomicTest.$typeName; it was not called"
+    name: powershell
+- name: Shell Child Process of a Renamed SAP Start Service
+  auto_generated_guid: 4943750d-f7f5-404f-b3c2-41bd17cdcdca
+  description: |
+    Copies `cmd.exe` to `sapstartsrv.exe` in a temporary folder and runs it so that it launches `powershell.exe`.
+    This emulates a SAP NetWeaver exploitation where a SAP process spawns a script interpreter, without installing SAP.
+    The stub is deliberately not placed under `\usr\sap\`, the location the rule excludes for legitimate instance control scripts.
+    Exercises the Sigma rule "Potential SAP NetWeaver Exploitation - Shell Or Script Interpreter Spawned By SAP Process" (elhoim/sigma#223).
+  supported_platforms:
+  - windows
+  input_arguments:
+    stub_folder:
+      description: Folder where the stub sapstartsrv.exe is created.
+      type: path
+      default: $env:TEMP\AtomicSAP
+  executor:
+    command: |
+      New-Item -ItemType Directory -Path "#{stub_folder}" -Force | Out-Null
+      Copy-Item "$env:windir\System32\cmd.exe" "#{stub_folder}\sapstartsrv.exe" -Force
+      Start-Process -FilePath "#{stub_folder}\sapstartsrv.exe" -ArgumentList '/c powershell.exe -NoProfile -Command Write-Output AtomicTest' -Wait -NoNewWindow
+    cleanup_command: |
+      Remove-Item "#{stub_folder}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+- name: Audio Capture API Declaration in a PowerShell Script
+  auto_generated_guid: 96cdcb31-b0ac-4ff6-806f-aaac201513ed
+  description: |
+    Declares the `waveInGetNumDevs` function of winmm.dll through `Add-Type` and calls it to count the audio input devices.
+    This is the first step of PowerShell microphone recorders. No recording is started and no audio is captured.
+    The test is detected through PowerShell script block logging.
+    Exercises the Sigma rule "Potential Audio Capture Via PowerShell Script" (elhoim/sigma#220).
+  supported_platforms:
+  - windows
+  executor:
+    command: |
+      $typeName = "AtomicWinmm" + [guid]::NewGuid().ToString("N")
+      Add-Type -MemberDefinition '[DllImport("winmm.dll")] public static extern uint waveInGetNumDevs();' -Name $typeName -Namespace AtomicTest
+      $count = [AtomicTest.$typeName]::waveInGetNumDevs()
+      Write-Host "winmm.dll waveInGetNumDevs returned $count audio input device(s); nothing was recorded"
+    name: powershell
+- name: PowerShell Script Child of Azure Run Command Wrapper
+  auto_generated_guid: 56c0cef9-49e7-4566-bdbe-28b4a4b22e4c
+  description: |
+    Runs `powershell.exe -ExecutionPolicy Unrestricted -File script0.ps1` from a dedicated folder, the wrapper command line
+    used by the Azure VM Run Command extension to execute a script, and has the script start `whoami.exe`.
+    The script file is relative so that the command line contains `-File script...ps1` exactly as the Azure agent writes it.
+    Exercises the Sigma rule "Potential Azure VM Run Command Abuse Via Script Wrapper Child Process" (elhoim/sigma#204).
+  supported_platforms:
+  - windows
+  input_arguments:
+    work_folder:
+      description: Folder holding the script and used as the working directory.
+      type: path
+      default: $env:TEMP\AtomicRunCommand
+  executor:
+    command: |
+      New-Item -ItemType Directory -Path "#{work_folder}" -Force | Out-Null
+      Set-Content -Path "#{work_folder}\script0.ps1" -Value 'whoami.exe | Out-Null'
+      Start-Process -FilePath powershell.exe -ArgumentList '-ExecutionPolicy Unrestricted -File script0.ps1' -WorkingDirectory "#{work_folder}" -Wait -NoNewWindow
+    cleanup_command: |
+      Remove-Item "#{work_folder}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+- name: Encoded PowerShell Child of a Renamed Explorer
+  auto_generated_guid: ae582ea8-d63d-4f92-9d33-bea8fc0d12e7
+  description: |
+    Copies `cmd.exe` to `explorer.exe` in a temporary folder and runs it so that it starts `powershell.exe` with an
+    `-EncodedCommand` argument. The encoded command only writes a string. This emulates the shell-launched (Run dialog,
+    LNK or ClickFix) execution of an encoded PowerShell command from explorer.exe without needing an interactive desktop.
+    Exercises the Sigma rule "Suspicious Hidden, Encoded Or Download Cradle Command Spawned By Explorer" (elhoim/sigma#200).
+  supported_platforms:
+  - windows
+  input_arguments:
+    stub_folder:
+      description: Folder where the stub explorer.exe is created.
+      type: path
+      default: $env:TEMP\AtomicExplorer
+  executor:
+    command: |
+      New-Item -ItemType Directory -Path "#{stub_folder}" -Force | Out-Null
+      Copy-Item "$env:windir\System32\cmd.exe" "#{stub_folder}\explorer.exe" -Force
+      $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes('Write-Output AtomicTest'))
+      Start-Process -FilePath "#{stub_folder}\explorer.exe" -ArgumentList "/c powershell.exe -NoProfile -EncodedCommand $encoded" -Wait -NoNewWindow
+    cleanup_command: |
+      Remove-Item "#{stub_folder}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+- name: RPC Runtime NdrClientCall Function Lookup in a PowerShell Script
+  auto_generated_guid: e243e62f-1cee-45ef-ad1c-f7e8ba2b09e6
+  description: |
+    Resolves the address of `NdrClientCall3` in rpcrt4.dll with `GetModuleHandle` and `GetProcAddress` through `Add-Type`.
+    This is the lookup step of RPC runtime hooking tools (for example to hook the RPC client stub); the function is only
+    resolved, it is never patched or hooked. The test is detected through PowerShell script block logging.
+    Exercises the Sigma rule "Suspicious RPC Runtime Hooking Via NdrClientCall In PowerShell Script" (elhoim/sigma#134).
+  supported_platforms:
+  - windows
+  executor:
+    command: |
+      $typeName = "AtomicRpc" + [guid]::NewGuid().ToString("N")
+      Add-Type -MemberDefinition '[DllImport("kernel32.dll")] public static extern IntPtr GetModuleHandle(string lpModuleName); [DllImport("kernel32.dll")] public static extern IntPtr GetProcAddress(IntPtr hModule, string lpProcName);' -Name $typeName -Namespace AtomicTest
+      $module = [AtomicTest.$typeName]::GetModuleHandle("rpcrt4.dll")
+      $address = [AtomicTest.$typeName]::GetProcAddress($module, "NdrClientCall3")
+      Write-Host ("NdrClientCall3 resolved at 0x{0:X}; it was not hooked" -f $address.ToInt64())
+    name: powershell
+- name: Fake Cloudflare Verification Lure Printed by PowerShell
+  auto_generated_guid: 82d2c743-3da4-41a8-83da-a53c29eeee24
+  description: |
+    Prints the text of a ClickFix style "Cloudflare verification" lure with `Write-Host` from a PowerShell script block.
+    The text is the lure the TerminalFix campaign shows to the victim in the PowerShell window. Nothing is downloaded or executed.
+    The test is detected through PowerShell script block logging.
+    Exercises the Sigma rule "Suspicious TerminalFix Cloudflare Verification Lure In PowerShell Script" (elhoim/sigma#133).
+  supported_platforms:
+  - windows
+  executor:
+    command: |
+      Write-Host "Cloudflare verification: please wait while the security check completes."
+      Write-Host "Cloudflare ID: 0000000000000000. Press Enter to confirm that I am not a robot."
+    name: powershell
+- name: Kerberos Ticket Retrieval LSA API Declaration in a PowerShell Script
+  auto_generated_guid: 9b54ba06-18d0-4e1f-b6b4-6afc2e8dec44
+  description: |
+    Declares the `LsaCallAuthenticationPackage` function of secur32.dll and the `KerbRetrieveEncodedTicketMessage` /
+    `KerbQueryTicketCacheMessage` message types in a PowerShell `Add-Type` block, the building blocks used by in-memory
+    Kerberos ticket extraction scripts. The function is declared only: no LSA handle is opened and no ticket is read.
+    The test is detected through PowerShell script block logging.
+    Exercises the Sigma rule "Suspicious Kerberos Ticket Retrieval Via LSA Authentication Package API In PowerShell Script" (elhoim/sigma#131).
+  supported_platforms:
+  - windows
+  executor:
+    command: |
+      $suffix = [guid]::NewGuid().ToString("N")
+      Add-Type -TypeDefinition @"
+      using System;
+      using System.Runtime.InteropServices;
+      public class AtomicKerb$suffix {
+          public enum KERB_PROTOCOL_MESSAGE_TYPE : uint { KerbQueryTicketCacheMessage = 1, KerbRetrieveEncodedTicketMessage = 8 }
+          [DllImport("secur32.dll")]
+          public static extern int LsaCallAuthenticationPackage(IntPtr LsaHandle, uint AuthenticationPackage, IntPtr ProtocolSubmitBuffer, uint SubmitBufferLength, out IntPtr ProtocolReturnBuffer, out uint ReturnBufferLength, out int ProtocolStatus);
+      }
+      "@
+      Write-Host "LsaCallAuthenticationPackage and the Kerberos message types were declared as AtomicKerb$suffix; nothing was called"
+    name: powershell
+- name: Encoded PowerShell Child of a Renamed Node npm Process
+  auto_generated_guid: 52300365-2078-40fb-b102-55cec9b1d155
+  description: |
+    Copies `cmd.exe` to `node.exe` in a temporary folder and runs it with a command line that contains `\npm-cli.js`,
+    so that it starts `powershell.exe` with an `-EncodedCommand` argument. This emulates a malicious npm package whose
+    install script spawns an encoded PowerShell command, without installing Node.js or running npm.
+    The encoded command only writes a string.
+    Exercises the Sigma rule "Suspicious PowerShell Download Or Encoded Command Spawned By Npm Package Install" (elhoim/sigma#130).
+  supported_platforms:
+  - windows
+  input_arguments:
+    stub_folder:
+      description: Folder where the stub node.exe is created.
+      type: path
+      default: $env:TEMP\AtomicNpm
+  executor:
+    command: |
+      New-Item -ItemType Directory -Path "#{stub_folder}\nodejs\node_modules\npm\bin" -Force | Out-Null
+      Copy-Item "$env:windir\System32\cmd.exe" "#{stub_folder}\nodejs\node.exe" -Force
+      $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes('Write-Output AtomicTest'))
+      $npmCli = "#{stub_folder}\nodejs\node_modules\npm\bin\npm-cli.js"
+      Start-Process -FilePath "#{stub_folder}\nodejs\node.exe" -ArgumentList "/c `"powershell.exe -NoProfile -EncodedCommand $encoded & rem $npmCli install`"" -Wait -NoNewWindow
+    cleanup_command: |
+      Remove-Item "#{stub_folder}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
