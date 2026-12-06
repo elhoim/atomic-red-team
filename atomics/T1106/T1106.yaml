@@ -77,3 +77,68 @@ atomic_tests:
       $PathToAtomicsFolder\T1106\bin\x64\syscall.exe -debug
     cleanup_command: |
        Stop-Process -Name CalculatorApp -ErrorAction SilentlyContinue
+- name: Direct NtOpenProcess Syscall From Unbacked Memory
+  auto_generated_guid: 1b811f01-34cb-47c8-a2e3-9b41cc48fdf6
+  description: |
+    Builds a four-instruction syscall stub in executable private memory (`mov r10, rcx; mov eax, <number>; syscall; ret`),
+    reads the system service number of `NtOpenProcess` from the loaded `ntdll.dll` at run time, and calls the stub to
+    open a handle to a harmless helper process with `PROCESS_QUERY_LIMITED_INFORMATION` access. The call therefore reaches
+    the kernel without passing through `ntdll.dll`, so the call trace of the resulting process access event starts in memory
+    that is not backed by any module (`UNKNOWN`). The helper is a copy of `ping.exe` placed in a temporary folder, because
+    process access between two binaries in System32 or Program Files is excluded by the detection.
+    This is the technique of EDR bypass tools that make direct syscalls (SysWhispers style). The test is x64 only, makes no
+    other syscall, and closes the handle at once. Antivirus may flag the dynamic code; run it from a lab host.
+    Exercises the Sigma rule "Potential Direct Syscall of NtOpenProcess" (elhoim/sigma#28).
+    The existing Go syscall test (T1106 test 5) is not known to produce a process access event with an UNKNOWN call trace towards a process outside the excluded folders.
+  supported_platforms:
+  - windows
+  input_arguments:
+    stub_folder:
+      description: Folder where the helper process binary is copied.
+      type: path
+      default: $env:TEMP\AtomicDirectSyscall
+  executor:
+    command: |
+      $source = @'
+      using System;
+      using System.Runtime.InteropServices;
+      public class AtomicDirectSyscall {
+          [StructLayout(LayoutKind.Sequential)] struct OBJECT_ATTRIBUTES { public int Length; public IntPtr RootDirectory; public IntPtr ObjectName; public uint Attributes; public IntPtr SecurityDescriptor; public IntPtr SecurityQualityOfService; }
+          [StructLayout(LayoutKind.Sequential)] struct CLIENT_ID { public IntPtr UniqueProcess; public IntPtr UniqueThread; }
+          [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int NtOpenProcessDelegate(out IntPtr ProcessHandle, uint DesiredAccess, ref OBJECT_ATTRIBUTES ObjectAttributes, ref CLIENT_ID ClientId);
+          [DllImport("kernel32.dll")] static extern IntPtr GetModuleHandle(string lpModuleName);
+          [DllImport("kernel32.dll")] static extern IntPtr GetProcAddress(IntPtr hModule, string lpProcName);
+          [DllImport("kernel32.dll")] static extern IntPtr VirtualAlloc(IntPtr lpAddress, UIntPtr dwSize, uint flAllocationType, uint flProtect);
+          [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr hObject);
+          public static string Run(int targetPid) {
+              if (IntPtr.Size != 8) { return "x64 only, no syscall made"; }
+              IntPtr function = GetProcAddress(GetModuleHandle("ntdll.dll"), "NtOpenProcess");
+              byte[] head = new byte[8];
+              Marshal.Copy(function, head, 0, 8);
+              if (head[0] != 0x4C || head[1] != 0x8B || head[2] != 0xD1 || head[3] != 0xB8) { return "NtOpenProcess stub is hooked or unexpected, no syscall made"; }
+              uint number = BitConverter.ToUInt32(head, 4);
+              byte[] stub = new byte[] { 0x4C, 0x8B, 0xD1, 0xB8, (byte)number, (byte)(number >> 8), (byte)(number >> 16), (byte)(number >> 24), 0x0F, 0x05, 0xC3 };
+              IntPtr memory = VirtualAlloc(IntPtr.Zero, (UIntPtr)(uint)stub.Length, 0x3000, 0x40);
+              Marshal.Copy(stub, 0, memory, stub.Length);
+              NtOpenProcessDelegate call = (NtOpenProcessDelegate)Marshal.GetDelegateForFunctionPointer(memory, typeof(NtOpenProcessDelegate));
+              OBJECT_ATTRIBUTES attributes = new OBJECT_ATTRIBUTES();
+              attributes.Length = Marshal.SizeOf(typeof(OBJECT_ATTRIBUTES));
+              CLIENT_ID client = new CLIENT_ID();
+              client.UniqueProcess = (IntPtr)targetPid;
+              IntPtr handle;
+              int status = call(out handle, 0x1000, ref attributes, ref client);
+              if (status == 0) { CloseHandle(handle); }
+              return "NtOpenProcess syscall number " + number + " returned status 0x" + status.ToString("X8");
+          }
+      }
+      '@
+      if (-not ('AtomicDirectSyscall' -as [type])) { Add-Type -TypeDefinition $source }
+      New-Item -ItemType Directory -Path "#{stub_folder}" -Force | Out-Null
+      Copy-Item "$env:windir\System32\PING.EXE" "#{stub_folder}\AtomicTarget.exe" -Force
+      $target = Start-Process -FilePath "#{stub_folder}\AtomicTarget.exe" -ArgumentList '-n 20 127.0.0.1' -WindowStyle Hidden -PassThru
+      Start-Sleep -Seconds 1
+      Write-Host ([AtomicDirectSyscall]::Run($target.Id))
+    cleanup_command: |
+      Get-Process -Name AtomicTarget -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore
+      Remove-Item "#{stub_folder}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
