@@ -451,3 +451,40 @@ atomic_tests:
       pkill -u "$(id -u)" -x proxy || true
       pkill -u "$(id -u)" -x agent || true
       rm -rf "#{ligolo_path}"
+- name: Ligolo-ng Agent Connect Command Line
+  auto_generated_guid: 3f04e6de-e957-4a05-a24a-bf830c69281d
+  description: |
+    Runs the Ligolo-ng agent with the command line an operator uses to connect it back to a proxy: `-connect <host>:<port>`
+    with `-ignore-cert`. The agent is pointed at a closed loopback port, so no tunnel is established; it logs a connection
+    error and exits. The test downloads the official Windows agent release, which Microsoft Defender may flag as a hacktool
+    outside of an excluded folder, so run it from an excluded location such as the ExternalPayloads folder.
+    References: https://docs.ligolo.ng/ and https://github.com/LOTTunnels/LOTTunnels.github.io/blob/d6fc42602ff543595b49b6f735f1e353be66bc35/_lottunnels/Binaries/ligolo-ng.md
+  supported_platforms:
+  - windows
+  input_arguments:
+    agent_folder:
+      description: Folder where the Ligolo-ng agent release is extracted.
+      type: path
+      default: PathToAtomicsFolder\..\ExternalPayloads\ligolo-ng
+    proxy_address:
+      description: Address and port the agent tries to connect to. A closed loopback port keeps the test local.
+      type: string
+      default: 127.0.0.1:11601
+  dependency_executor_name: powershell
+  dependencies:
+  - description: |
+      Ligolo-ng agent must exist on disk at the specified location (#{agent_folder}\agent.exe)
+    prereq_command: |
+      if (Test-Path "#{agent_folder}\agent.exe") {exit 0} else {exit 1}
+    get_prereq_command: |
+      New-Item -Type Directory "#{agent_folder}" -ErrorAction Ignore | Out-Null
+      [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+      Invoke-WebRequest "https://github.com/nicocha30/ligolo-ng/releases/download/v0.9.3/ligolo-ng_agent_0.9.3_windows_amd64.zip" -OutFile "#{agent_folder}\agent.zip" -UseBasicParsing
+      Expand-Archive -Path "#{agent_folder}\agent.zip" -DestinationPath "#{agent_folder}" -Force
+      Remove-Item "#{agent_folder}\agent.zip" -Force
+  executor:
+    command: |
+      & "#{agent_folder}\agent.exe" -connect #{proxy_address} -ignore-cert
+    cleanup_command: |
+      Stop-Process -Name agent -Force -ErrorAction Ignore
+    name: powershell
