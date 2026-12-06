@@ -52,3 +52,59 @@ atomic_tests:
     cleanup_command: |
       Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" | Where-Object { $_.CommandLine -like "*neoreg.py*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction Ignore }
     name: powershell
+- name: Linux - Web Server Stand-In Writes A Tunnel Web Shell File Name
+  auto_generated_guid: 8eb80ad6-fe46-4c63-8eab-534df4b36c4c
+  description: |
+    Copies bash to a file named php and uses it to write a harmless one-line file named tunnel.php into a directory under /var/www/, the file name used by
+    the reGeorg, Neo-reGeorg and suo5 HTTP tunnel web shells. The file only contains a PHP comment and is not a web shell. No web server or PHP is needed.
+    Exercises the Sigma rule "Potential HTTP Tunnel Webshell File Creation - ReGeorg, Neo-reGeorg, Suo5 - Linux" (file_event_lnx_webshell_http_tunnel_regeorg_suo5.yml).
+    Requires a file event source that logs file creation with the writing process image.
+  supported_platforms:
+  - linux
+  input_arguments:
+    stub_dir:
+      description: Directory that receives the renamed copy of bash
+      type: path
+      default: /tmp/atomic-red-team-php-stub
+    webroot:
+      description: Directory (created and removed by the test) that receives the file; its path must contain /var/www/
+      type: path
+      default: /var/www/atomic-red-team
+    file_name:
+      description: Tunnel web shell file name
+      type: string
+      default: tunnel.php
+  executor:
+    name: sh
+    elevation_required: true
+    command: |
+      mkdir -p "#{stub_dir}"
+      cp -L /bin/bash "#{stub_dir}/php"
+      sudo mkdir -p "#{webroot}"
+      sudo "#{stub_dir}/php" -c 'echo "<?php // Atomic Red Team stand-in, not a web shell ?>" > "#{webroot}/#{file_name}"'
+    cleanup_command: |
+      sudo rm -f "#{webroot}/#{file_name}"
+      sudo rmdir "#{webroot}" 2>/dev/null || true
+      rm -rf "#{stub_dir}"
+- name: Linux - Outbound TCP Connection To The Ligolo-ng Default Proxy Port
+  auto_generated_guid: ecfd7f7c-cf76-43ae-9947-49954432327c
+  description: |
+    Opens a TCP connection from bash to 127.0.0.1 on port 11601, the default port of the Ligolo-ng proxy (the agent connects to it). Nothing listens on the port, so the
+    connection is refused and nothing is transferred. The test only produces the outbound connection event on the port.
+    Exercises the Sigma rule "Potential Ligolo-ng Agent Connection To Default Proxy Port - Linux" (net_connection_lnx_hktl_ligolo_ng_default_port.yml).
+    Requires a network connection event source (for example Sysmon for Linux or an eBPF sensor) that also records refused connection attempts.
+  supported_platforms:
+  - linux
+  input_arguments:
+    destination_port:
+      description: Destination TCP port (Ligolo-ng proxy default)
+      type: integer
+      default: 11601
+  executor:
+    name: bash
+    elevation_required: false
+    command: |
+      timeout 5 bash -c 'exec 3<>/dev/tcp/127.0.0.1/#{destination_port}' || true
+    cleanup_command: |
+      # Nothing is created: the connection is refused and the shell exits
+      true
