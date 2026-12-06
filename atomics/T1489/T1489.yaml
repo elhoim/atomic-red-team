@@ -188,3 +188,23 @@ atomic_tests:
       }
     name: powershell
     elevation_required: true
+- name: Bulk Force Stop of Hyper-V Virtual Machines Command Line
+  auto_generated_guid: 7b9a867b-dcd2-4e8b-9a66-cf777570cb98
+  description: |
+    Runs `powershell.exe` with the command line `Get-VM ... | Stop-VM -TurnOff -Force`, the pattern ransomware operators
+    use to power off every Hyper-V virtual machine before encrypting their disks. The `Get-VM` call is scoped to a VM name
+    that does not exist, so no virtual machine is stopped (and the cmdlets do not need to be installed: PowerShell reports
+    that the command cannot be found or that the VM does not exist, and the error is suppressed).
+    Exercises the Sigma rule "Suspicious Bulk Force Stop Of Hyper-V Virtual Machines Via PowerShell" (elhoim/sigma#150).
+    The existing T1564.006 tests stop a single VM and do not use `-TurnOff`.
+  supported_platforms:
+  - windows
+  input_arguments:
+    vm_name:
+      description: Name of a virtual machine that does not exist, so that the command stops nothing.
+      type: string
+      default: AtomicRedTeamNonExistentVM
+  executor:
+    command: |
+      powershell.exe -NoProfile -Command "Get-VM -Name '#{vm_name}' -ErrorAction SilentlyContinue | Stop-VM -TurnOff -Force -ErrorAction SilentlyContinue"
+    name: command_prompt
