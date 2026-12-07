@@ -1,0 +1,133 @@
+attack_technique: T1090
+display_name: "Proxy"
+atomic_tests:
+- name: Neo-reGeorg HTTP Tunnel Client Command Line
+  auto_generated_guid: 5af8e8b8-87e0-42be-a293-544c67305940
+  description: |
+    Runs the Neo-reGeorg client (`neoreg.py`) with the command line used to open an HTTP tunnel through a web shell:
+    `-k <key> -u <url>`. The URL points to a closed loopback port, so no tunnel is established and the client exits with a
+    connection error. The test downloads the pinned `neoreg.py` release v5.3.0 and requires Python 3 on the path.
+    References: https://github.com/L-codes/Neo-reGeorg and https://github.com/LOTTunnels/LOTTunnels.github.io/blob/d6fc42602ff543595b49b6f735f1e353be66bc35/_lottunnels/Binaries/neo-regeorg.md
+  supported_platforms:
+  - windows
+  input_arguments:
+    neoreg_path:
+      description: Location of the Neo-reGeorg client script.
+      type: path
+      default: PathToAtomicsFolder\..\ExternalPayloads\neoreg.py
+    key:
+      description: Key shared with the tunnel web shell.
+      type: string
+      default: atomicredteam
+    tunnel_url:
+      description: URL of the tunnel web shell. A closed loopback port keeps the test local.
+      type: url
+      default: http://127.0.0.1:9/tunnel.php
+  dependency_executor_name: powershell
+  dependencies:
+  - description: |
+      Python 3 must be installed and on the path
+    prereq_command: |
+      if (Get-Command python -ErrorAction Ignore) {exit 0} else {exit 1}
+    get_prereq_command: |
+      Write-Host "Install Python 3 from https://www.python.org/downloads/ and add it to the path"
+  - description: |
+      The Python requests module must be installed
+    prereq_command: |
+      python -c "import requests" 2>$null
+      if ($LASTEXITCODE -eq 0) {exit 0} else {exit 1}
+    get_prereq_command: |
+      python -m pip install requests
+  - description: |
+      Neo-reGeorg client must exist on disk at the specified location (#{neoreg_path})
+    prereq_command: |
+      if (Test-Path "#{neoreg_path}") {exit 0} else {exit 1}
+    get_prereq_command: |
+      New-Item -Type Directory (Split-Path "#{neoreg_path}") -ErrorAction Ignore | Out-Null
+      [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+      Invoke-WebRequest "https://raw.githubusercontent.com/L-codes/Neo-reGeorg/v5.3.0/neoreg.py" -OutFile "#{neoreg_path}" -UseBasicParsing
+  executor:
+    command: |
+      python "#{neoreg_path}" -k #{key} -u #{tunnel_url}
+    cleanup_command: |
+      Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" | Where-Object { $_.CommandLine -like "*neoreg.py*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction Ignore }
+    name: powershell
+- name: Linux - Web Server Stand-In Writes A Tunnel Web Shell File Name
+  auto_generated_guid: 8eb80ad6-fe46-4c63-8eab-534df4b36c4c
+  description: |
+    Copies bash to a file named php and uses it to write a harmless one-line file named tunnel.php into a directory under /var/www/, the file name used by
+    the reGeorg, Neo-reGeorg and suo5 HTTP tunnel web shells. The file only contains a PHP comment and is not a web shell. No web server or PHP is needed.
+    Exercises the Sigma rule "Potential HTTP Tunnel Webshell File Creation - ReGeorg, Neo-reGeorg, Suo5 - Linux" (file_event_lnx_webshell_http_tunnel_regeorg_suo5.yml).
+    Requires a file event source that logs file creation with the writing process image.
+  supported_platforms:
+  - linux
+  input_arguments:
+    stub_dir:
+      description: Root-owned private directory (created by the test with mode 0700, removed by cleanup) that receives the renamed copy of bash
+      type: path
+      default: /tmp/atomic-red-team-php-stub
+    webroot:
+      description: Directory that receives the file; it must not exist yet, the test creates it (mode 755, root) and cleanup removes it; its path must contain /var/www/
+      type: path
+      default: /var/www/atomic-red-team
+    file_name:
+      description: Tunnel web shell file name
+      type: string
+      default: tunnel.php
+  dependency_executor_name: sh
+  dependencies:
+  - description: |
+      The parent of the web root (/var/www) must exist and the web root itself must not exist yet (#{webroot})
+    prereq_command: |
+      test -d "$(dirname "#{webroot}")" && test ! -e "#{webroot}"
+    get_prereq_command: |
+      sudo mkdir -p "$(dirname "#{webroot}")"
+  executor:
+    name: sh
+    elevation_required: true
+    command: |
+      set -e
+      sudo mkdir -m 700 "#{stub_dir}"
+      sudo install -m 0755 -o root -g root /bin/bash "#{stub_dir}/php"
+      sudo mkdir -m 755 "#{webroot}"
+      sudo "#{stub_dir}/php" -c 'set -C; echo "<?php // Atomic Red Team stand-in, not a web shell ?>" > "#{webroot}/#{file_name}"'
+    cleanup_command: |
+      if [ -d "#{webroot}" ] && [ ! -L "#{webroot}" ] && [ "$(stat -c %U "#{webroot}")" = root ]; then
+        sudo rm -f "#{webroot}/#{file_name}"
+        sudo rmdir "#{webroot}" 2>/dev/null || true
+      fi
+      if [ -d "#{stub_dir}" ] && [ ! -L "#{stub_dir}" ] && [ "$(stat -c %U "#{stub_dir}")" = root ]; then sudo rm -rf "#{stub_dir}"; fi
+- name: Linux - Outbound TCP Connection To The Ligolo-ng Default Proxy Port
+  auto_generated_guid: ecfd7f7c-cf76-43ae-9947-49954432327c
+  description: |
+    Opens a TCP connection from bash to 127.0.0.1 on port 11601, the default port of the Ligolo-ng proxy (the agent connects to it). A throwaway Python listener bound to the
+    loopback address accepts the connection and closes it right away, so nothing is transferred and the listener ends by itself (bounded by timeout). The listener is needed
+    because Sysmon for Linux only logs established connections, not refused ones. The test only produces the outbound connection event on the port.
+    Exercises the Sigma rule "Potential Ligolo-ng Agent Connection To Default Proxy Port - Linux" (net_connection_lnx_hktl_ligolo_ng_default_port.yml).
+    Requires a network connection event source (for example Sysmon for Linux or an eBPF sensor).
+  supported_platforms:
+  - linux
+  input_arguments:
+    destination_port:
+      description: Destination TCP port (Ligolo-ng proxy default)
+      type: integer
+      default: 11601
+  dependency_executor_name: sh
+  dependencies:
+  - description: |
+      python3 must be installed
+    prereq_command: |
+      command -v python3 >/dev/null
+    get_prereq_command: |
+      (apt-get install -y python3 || dnf install -y python3 || yum install -y python3 || zypper --non-interactive install python3 || apk add python3) 2>/dev/null
+  executor:
+    name: bash
+    elevation_required: false
+    command: |
+      timeout 8 python3 -c 'import socket,sys;s=socket.socket();s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind(("127.0.0.1",int(sys.argv[1])));s.listen(1);c,_=s.accept();c.close()' #{destination_port} &
+      sleep 2
+      timeout 5 bash -c 'exec 3<>/dev/tcp/127.0.0.1/#{destination_port}' || true
+      wait
+    cleanup_command: |
+      # Nothing is created: the listener and the shell end by themselves
+      true
