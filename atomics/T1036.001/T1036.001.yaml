@@ -7,7 +7,7 @@ atomic_tests:
   auto_generated_guid: 67ce7fe9-8643-525f-be37-8e4695e134e4
   description: |
     Adversaries drop a library that carries the version information of a Microsoft system DLL (the `OriginalFileName` resource) but is not signed, for DLL search order hijacking and sideloading.
-    The test copies the system library `version.dll` to a temporary directory under another file name and appends bytes to the copy, which invalidates its signature while keeping the `OriginalFileName` version resource, and loads the copy with `LoadLibrary` from a PowerShell process. The copy contains no added code. Cleanup removes the copy.
+    The test copies the system library `version.dll` to a temporary directory under another file name and appends bytes to the copy, which invalidates its signature while keeping the `OriginalFileName` version resource, and loads the copy silently with `regsvr32.exe /s` (the load succeeds, the registration then fails because the copy has no `DllRegisterServer` export). The copy contains no added code. Cleanup removes the copy.
     The test needs Sysmon image load logging with signature verification (event 7, `Signed` field).
     Exercises the Sigma rule "Potential Spoofed Microsoft DLL - Unsigned Image Claiming A System DLL Original File Name".
     References: https://adversarial-detection-engineering.github.io/ofndb/gotchas/ and https://learn.microsoft.com/en-us/sysinternals/downloads/sysmon
@@ -31,12 +31,8 @@ atomic_tests:
       New-Item -Path "#{fake_dll_dir}" -ItemType Directory -Force | Out-Null
       $target = Join-Path "#{fake_dll_dir}" "#{fake_dll_name}"
       Copy-Item -Path "#{source_dll}" -Destination $target -Force
-      $fs = [System.IO.File]::Open($target, [System.IO.FileMode]::Append)
-      $fs.Write([byte[]](0x41, 0x54, 0x4F, 0x4D, 0x49, 0x43), 0, 6)
-      $fs.Close()
-      Add-Type -Namespace Atomic -Name Native -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern IntPtr LoadLibrary(string path); [DllImport("kernel32.dll")] public static extern bool FreeLibrary(IntPtr module);'
-      $h = [Atomic.Native]::LoadLibrary($target)
-      if ($h -eq [IntPtr]::Zero) { Write-Host "LoadLibrary failed with error $([Runtime.InteropServices.Marshal]::GetLastWin32Error())" } else { [Atomic.Native]::FreeLibrary($h) | Out-Null }
+      Add-Content -Path $target -Value "ATOMIC" -NoNewline
+      regsvr32.exe /s "$target"
     cleanup_command: |
       Remove-Item -Path "#{fake_dll_dir}" -Recurse -Force -ErrorAction Ignore
     name: powershell
