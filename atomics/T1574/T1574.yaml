@@ -564,14 +564,14 @@ atomic_tests:
       }
     name: powershell
     elevation_required: true
-- name: Windows Internal DLL Load Hooks Registry Values (DiagTrack, Group Policy, PeerDist, LUI, MSDTC)
+- name: Windows Internal DLL Load Hooks Registry Values (DiagTrack, Group Policy, PeerDist, MSDTC)
   auto_generated_guid: cf99342f-f37f-41f2-9926-c3458389054f
   description: |
     Writes registry values that Windows components read to load an extra library: DiagTrack `TestHooks` aggregators,
-    Group Policy `Test\AdmParseLibrary`, `PeerDist\Extension\PeerdistDllName`, an entry under `Internet Settings\LUI`
+    Group Policy `Test\AdmParseLibrary`, `PeerDist\Extension\PeerdistDllName`
     and an `MSDTC\XADLL` value. Every library path points to a library that does not exist. `PeerdistDllName` normally
     holds `peerdist.dll` and is restored during cleanup; the other values and the keys created for them are removed.
-    The `mpssvc` `GPExtensionDLL` hook also covered by the rule is left out because `mpssvc` is the Windows Firewall service.
+    The `mpssvc` `GPExtensionDLL` hook and the `Internet Settings\LUI` handlers also covered by the rule are left out: `mpssvc` is the Windows Firewall service and the `LUI` key denies writes even to an elevated administrator.
     Sigma rule: Potential Persistence Via Windows Internal DLL Load Hook Registry Values.
     References: https://www.hexacorn.com/blog/2022/01/22/beyond-good-ol-run-key-part-137/ and https://www.hexacorn.com/blog/2025/07/05/beyond-good-ol-run-key-part-147/
   supported_platforms:
@@ -588,7 +588,6 @@ atomic_tests:
         @{ Key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Diagnostics\DiagTrack\TestHooks'; Name = 'TestUndockedAggregatorDll'; Value = '#{dll_path}'; Type = 'String' },
         @{ Key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\Test'; Name = 'AdmParseLibrary'; Value = '#{dll_path}'; Type = 'String' },
         @{ Key = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\PeerDist\Extension'; Name = 'PeerdistDllName'; Value = '#{dll_path}'; Type = 'String' },
-        @{ Key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\LUI'; Name = 'AtomicTest'; Value = '#{dll_path}!AtomicEntry'; Type = 'String' },
         @{ Key = 'HKLM:\SOFTWARE\Microsoft\MSDTC\XADLL'; Name = 'AtomicTest.dll'; Value = '#{dll_path}'; Type = 'String' }
       )
       function Get-MissingRoot($k) { $root = $null; $p = $k; while ($p -and -not (Test-Path -LiteralPath $p)) { $root = $p; $p = Split-Path -Path $p -Parent }; $root }
