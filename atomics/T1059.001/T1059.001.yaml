@@ -631,8 +631,8 @@ atomic_tests:
   executor:
     command: |
       $typeName = "AtomicWinmm" + [guid]::NewGuid().ToString("N")
-      Add-Type -MemberDefinition '[DllImport("winmm.dll")] public static extern uint waveInGetNumDevs();' -Name $typeName -Namespace AtomicTest
-      $count = [AtomicTest.$typeName]::waveInGetNumDevs()
+      $api = Add-Type -MemberDefinition '[DllImport("winmm.dll")] public static extern uint waveInGetNumDevs();' -Name $typeName -Namespace AtomicTest -PassThru
+      $count = $api::waveInGetNumDevs()
       Write-Host "winmm.dll waveInGetNumDevs returned $count audio input device(s); nothing was recorded"
     name: powershell
 - name: PowerShell Script Child of Azure Run Command Wrapper
@@ -692,9 +692,9 @@ atomic_tests:
   executor:
     command: |
       $typeName = "AtomicRpc" + [guid]::NewGuid().ToString("N")
-      Add-Type -MemberDefinition '[DllImport("kernel32.dll")] public static extern IntPtr GetModuleHandle(string lpModuleName); [DllImport("kernel32.dll")] public static extern IntPtr GetProcAddress(IntPtr hModule, string lpProcName);' -Name $typeName -Namespace AtomicTest
-      $module = [AtomicTest.$typeName]::GetModuleHandle("rpcrt4.dll")
-      $address = [AtomicTest.$typeName]::GetProcAddress($module, "NdrClientCall3")
+      $api = Add-Type -MemberDefinition '[DllImport("kernel32.dll")] public static extern IntPtr GetModuleHandle(string lpModuleName); [DllImport("kernel32.dll")] public static extern IntPtr GetProcAddress(IntPtr hModule, string lpProcName);' -Name $typeName -Namespace AtomicTest -PassThru
+      $module = $api::GetModuleHandle("rpcrt4.dll")
+      $address = $api::GetProcAddress($module, "NdrClientCall3")
       Write-Host ("NdrClientCall3 resolved at 0x{0:X}; it was not hooked" -f $address.ToInt64())
     name: powershell
 - name: Fake Cloudflare Verification Lure Printed by PowerShell
