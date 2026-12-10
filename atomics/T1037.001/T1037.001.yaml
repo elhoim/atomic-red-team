@@ -43,7 +43,7 @@ atomic_tests:
     password:
       description: Password of the throwaway account.
       type: string
-      default: AtomicT3st!Logon2026
+      default: AtT3st!Lg26x
     script_path:
       description: Logon script path, relative to the NETLOGON share.
       type: string
