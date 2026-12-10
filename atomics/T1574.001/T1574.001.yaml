@@ -301,7 +301,7 @@ atomic_tests:
     Enables the Direct3D debug runtime by setting `LoadDebugRuntime` (Direct3D 9) under `HKLM\SOFTWARE\Microsoft\Direct3D` and
     `D3D10LoadDebugRuntime` (Direct3D 10) under a per-application subkey. When set, applications that use Direct3D try to load
     the debug layer DLLs (for example `d3d9d.dll`) from their search path, which makes the setting a DLL hijacking primitive.
-    The test writes both values and removes them in cleanup, no DLL is dropped.
+    The test writes both values and removes them in cleanup (and the `Direct3D` key itself when it is left empty), no DLL is dropped.
     Sigma rule: Direct3D Debug Runtime Loading Enabled (fc85a15a-2c8b-4ab8-b4c8-3e8388361839).
     References: https://www.hexacorn.com/blog/2014/08/04/beyond-good-ol-run-key-part-15/
   supported_platforms:
@@ -318,6 +318,7 @@ atomic_tests:
     cleanup_command: |
       reg delete "HKLM\SOFTWARE\Microsoft\Direct3D" /v LoadDebugRuntime /f >nul 2>&1
       reg delete "HKLM\SOFTWARE\Microsoft\Direct3D\#{application_key}" /f >nul 2>&1
+      powershell.exe -NoProfile -Command "$k = 'HKLM:\SOFTWARE\Microsoft\Direct3D'; if ((Test-Path $k) -and -not (Get-Item $k).GetValueNames() -and -not (Get-Item $k).GetSubKeyNames()) { Remove-Item $k }"
     name: command_prompt
     elevation_required: true
 - name: DLL Redirection - DotLocal File Creation
@@ -400,29 +401,29 @@ atomic_tests:
   description: |
     Emulates the planting of a DLL under the name of a library that services or system binaries try to load but that does not
     exist on a default Windows install (`msfte.dll`, `phoneinfo.dll`, `WinAppXRT.dll`, `UsoSelfhost.dll` and others).
-    The test compiles an unsigned stub assembly with `Add-Type`, copies it to System32 under the phantom name and loads it
-    with `LoadLibrary` from a PowerShell process, which produces a library load event for an unsigned DLL at a path that
-    normally holds no such file. The stub only defines an empty class, and is deleted in cleanup.
+    The test copies the Microsoft `version.dll` to System32 under the phantom name after flipping one byte of its DOS stub text,
+    which breaks the catalog signature so that Sysmon records the library as unsigned, and loads it with `LoadLibrary` from a
+    PowerShell process. This produces a library load event for an unsigned DLL at a path that normally holds no such file.
+    The copy is not run as a program and is deleted in cleanup.
     Sigma rule: Potential Phantom DLL Load Of Uncommon Non-Existent System DLL (47bcea9f-4804-4abb-abba-1e4cffbf9e35).
     References: https://www.hexacorn.com/blog/2015/02/23/beyond-good-ol-run-key-part-28/ and https://www.hexacorn.com/blog/2024/12/20/beyond-good-ol-run-key-part-145/
   supported_platforms:
   - windows
   input_arguments:
     phantom_dll:
-      description: Path of the phantom DLL that the unsigned stub is copied to.
+      description: Path of the phantom DLL that the modified copy of version.dll is written to.
       type: path
       default: C:\Windows\System32\phoneinfo.dll
   executor:
     command: |
       if (Test-Path "#{phantom_dll}") { throw "#{phantom_dll} already exists, choose another phantom DLL name" }
-      $stub = Join-Path $env:TEMP "atomic_phantom_stub.dll"
-      Add-Type -TypeDefinition 'public class AtomicPhantomStub { public static int Id() { return 1; } }' -OutputAssembly $stub -OutputType Library
-      Copy-Item -Path $stub -Destination "#{phantom_dll}" -Force
-      Add-Type -Namespace Atomic -Name Native -MemberDefinition '[DllImport("kernel32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr LoadLibraryW(string lpFileName);'
-      [Atomic.Native]::LoadLibraryW("#{phantom_dll}") | Out-Null
+      $bytes = [System.IO.File]::ReadAllBytes("$env:windir\System32\version.dll")
+      $bytes[78] = 116
+      [System.IO.File]::WriteAllBytes("#{phantom_dll}", $bytes)
+      $api = Add-Type -Namespace Atomic -Name Native -PassThru -MemberDefinition '[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode, SetLastError=true)] public static extern System.IntPtr LoadLibraryW(string lpFileName);'
+      "LoadLibrary handle: " + $api::LoadLibraryW("#{phantom_dll}")
     cleanup_command: |
-      if ((Test-Path "#{phantom_dll}") -and ((Get-AuthenticodeSignature -FilePath "#{phantom_dll}").Status -eq 'NotSigned')) { Remove-Item -Path "#{phantom_dll}" -Force -ErrorAction Ignore }
-      Remove-Item -Path (Join-Path $env:TEMP "atomic_phantom_stub.dll") -Force -ErrorAction Ignore
+      if ((Test-Path "#{phantom_dll}") -and ((Get-Item -Path "#{phantom_dll}").VersionInfo.OriginalFilename -eq 'VERSION.DLL')) { Remove-Item -Path "#{phantom_dll}" -Force -ErrorAction Ignore }
     name: powershell
     elevation_required: true
 - name: DLL Hijacking - ThinApp Plug-in DLL Creation (ThinstallPlugins and os_debug.dll)
@@ -477,32 +478,34 @@ atomic_tests:
   executor:
     command: |
       Copy-Item -Path "#{source_dll}" -Destination "#{target_dll}" -Force
-      Add-Type -Namespace Atomic -Name Native -MemberDefinition '[DllImport("kernel32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr LoadLibraryW(string lpFileName);'
-      [Atomic.Native]::LoadLibraryW("#{target_dll}") | Out-Null
+      $api = Add-Type -Namespace Atomic -Name Native -PassThru -MemberDefinition '[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode, SetLastError=true)] public static extern System.IntPtr LoadLibraryW(string lpFileName);'
+      "LoadLibrary handle: " + $api::LoadLibraryW("#{target_dll}")
     cleanup_command: |
       Remove-Item -Path "#{target_dll}" -Force -ErrorAction Ignore
     name: powershell
 - name: DLL Sideloading - Unsigned DLL Loaded From a Suspicious Folder
   auto_generated_guid: 4c1f833e-95c0-4e26-96c7-05e4193304fe
   description: |
-    Compiles an unsigned stub assembly with `Add-Type` into a world-writable folder that attackers commonly use to stage
-    sideloaded libraries (`C:\Users\Public` by default) and loads it with `LoadLibrary` from a PowerShell process. This produces
-    a library load event for an unsigned DLL from a folder that normally holds no libraries. The stub only defines an empty
-    class and is deleted in cleanup.
+    Writes a copy of the Microsoft `version.dll` with one byte of its DOS stub text flipped (which breaks the catalog signature,
+    so Sysmon records the library as unsigned) into a world-writable folder that attackers commonly use to stage sideloaded
+    libraries (`C:\Users\Public` by default) and loads it with `LoadLibrary` from a PowerShell process. This produces a library
+    load event for an unsigned DLL from a folder that normally holds no libraries. The copy is deleted in cleanup.
     Sigma rule: Potential DLL Sideloading Of Unsigned DLL From Suspicious Location (5658ac17-2afb-43d4-87bb-7ada5c1eb22b).
     References: https://www.elastic.co/security-labs/blog/Hunting-for-Suspicious-Windows-Libraries-for-Execution-and-Evasion and https://www.trendmicro.com/en_us/research/22/k/earth-preta-spear-phishing-governments-worldwide.html
   supported_platforms:
   - windows
   input_arguments:
     target_dll:
-      description: Path of the unsigned stub DLL, the folder must be one of the suspicious locations.
+      description: Path of the unsigned DLL copy, the folder must be one of the suspicious locations.
       type: path
       default: C:\Users\Public\atomic_unsigned_stub.dll
   executor:
     command: |
-      Add-Type -TypeDefinition 'public class AtomicUnsignedStub { public static int Id() { return 1; } }' -OutputAssembly "#{target_dll}" -OutputType Library
-      Add-Type -Namespace Atomic -Name Native -MemberDefinition '[DllImport("kernel32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr LoadLibraryW(string lpFileName);'
-      [Atomic.Native]::LoadLibraryW("#{target_dll}") | Out-Null
+      $bytes = [System.IO.File]::ReadAllBytes("$env:windir\System32\version.dll")
+      $bytes[78] = 116
+      [System.IO.File]::WriteAllBytes("#{target_dll}", $bytes)
+      $api = Add-Type -Namespace Atomic -Name Native -PassThru -MemberDefinition '[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode, SetLastError=true)] public static extern System.IntPtr LoadLibraryW(string lpFileName);'
+      "LoadLibrary handle: " + $api::LoadLibraryW("#{target_dll}")
     cleanup_command: |
       Remove-Item -Path "#{target_dll}" -Force -ErrorAction Ignore
     name: powershell
