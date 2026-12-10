@@ -65,7 +65,7 @@ atomic_tests:
       $cfgDn = (Get-ADRootDSE).configurationNamingContext
       $dn = "CN=MicrosoftDNS,DC=DomainDnsZones,$domainDn"
       $acl = Get-Acl -Path "AD:\$dn" -Audit
-      $found = $acl.GetAuditRules($true, $false, [System.Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq "S-1-1-0" -and (([int]$_.ActiveDirectoryRights -band 33) -eq 33) -and ($_.AuditFlags -match "Success") }
+      $found = $acl.GetAuditRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq "S-1-1-0" -and (([int]$_.ActiveDirectoryRights -band 33) -eq 33) -and ($_.AuditFlags -match "Success") }
       if ($found) { exit 0 } else { exit 1 }
     get_prereq_command: |
       Import-Module ActiveDirectory
@@ -73,7 +73,7 @@ atomic_tests:
       $cfgDn = (Get-ADRootDSE).configurationNamingContext
       $dn = "CN=MicrosoftDNS,DC=DomainDnsZones,$domainDn"
       $acl = Get-Acl -Path "AD:\$dn" -Audit
-      $rule = New-Object System.DirectoryServices.ActiveDirectoryAuditRule([System.Security.Principal.SecurityIdentifier]"S-1-1-0", "CreateChild, WriteProperty", "Success", "All")
+      $rule = New-Object System.DirectoryServices.ActiveDirectoryAuditRule([System.Security.Principal.SecurityIdentifier]"S-1-1-0", [System.DirectoryServices.ActiveDirectoryRights]"CreateChild, WriteProperty", [System.Security.AccessControl.AuditFlags]"Success", [System.DirectoryServices.ActiveDirectorySecurityInheritance]"All")
       $acl.AddAuditRule($rule)
       Set-Acl -Path "AD:\$dn" -AclObject $acl
   executor:
