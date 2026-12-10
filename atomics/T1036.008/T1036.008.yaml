@@ -29,7 +29,7 @@ atomic_tests:
       work_dir:
         description: 'Throwaway folder that receives the files.'
         type: path
-        default: 'C:\Users\Public\AtomicRedTeam\MaskedExe'
+        default: 'C:\Users\Public\AtomicMaskedExe'
       source_exe:
         description: 'Executable that is copied.'
         type: path
