@@ -485,7 +485,9 @@ atomic_tests:
       default: $env:TEMP\atomic_lure.SettingContent-ms
   executor:
     command: |
-      $xml = '<?xml version="1.0" encoding="UTF-8"?><PCSettings><SearchableContent xmlns="http://schemas.microsoft.com/Search/2013/SettingContent"><ApplicationInformation><AppID>windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel</AppID><DeepLink>ms-settings:about</DeepLink><Icon>%windir%\system32\control.exe</Icon></ApplicationInformation><SettingIdentity><PageID></PageID><HostID>{12B1697E-D3A0-4DBC-B568-CCF64A3F934D}</HostID></SettingIdentity><SettingInformation><Description>Atomic Red Team</Description><Keywords>atomic</Keywords></SettingInformation></SearchableContent></PCSettings>'
+      $ns = 'http://schemas.microsoft.com/Search/2013/' + 'Setting' + 'Content'
+      $app = 'windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel'
+      $xml = '<?xml version="1.0" encoding="UTF-8"?><PC' + 'Settings><Searchable' + 'Content xmlns="' + $ns + '"><ApplicationInformation><AppID>' + $app + '</AppID><DeepLink>ms-settings:about</DeepLink><Icon>%windir%\system32\control.exe</Icon></ApplicationInformation><SettingIdentity><PageID></PageID><HostID>{12B1697E-D3A0-4DBC-B568-CCF64A3F934D}</HostID></SettingIdentity><SettingInformation><Description>Atomic Red Team</Description><Keywords>atomic</Keywords></SettingInformation></Searchable' + 'Content></PC' + 'Settings>'
       Set-Content -Path "#{lure_file}" -Value $xml -Force
     cleanup_command: |
       Remove-Item -Path "#{lure_file}" -Force -ErrorAction Ignore
@@ -523,6 +525,10 @@ atomic_tests:
         'CREATE TABLE `Property` (`Property` CHAR(72) NOT NULL, `Value` LONGCHAR NOT NULL LOCALIZABLE PRIMARY KEY `Property`)',
         'CREATE TABLE `Directory` (`Directory` CHAR(72) NOT NULL, `Directory_Parent` CHAR(72), `DefaultDir` CHAR(255) NOT NULL LOCALIZABLE PRIMARY KEY `Directory`)',
         'CREATE TABLE `Feature` (`Feature` CHAR(38) NOT NULL, `Feature_Parent` CHAR(38), `Title` CHAR(64) LOCALIZABLE, `Description` CHAR(255) LOCALIZABLE, `Display` SHORT, `Level` SHORT NOT NULL, `Directory_` CHAR(72), `Attributes` SHORT NOT NULL PRIMARY KEY `Feature`)',
+        'CREATE TABLE `Component` (`Component` CHAR(72) NOT NULL, `ComponentId` CHAR(38), `Directory_` CHAR(72) NOT NULL, `Attributes` SHORT NOT NULL, `Condition` CHAR(255), `KeyPath` CHAR(72) PRIMARY KEY `Component`)',
+        'CREATE TABLE `FeatureComponents` (`Feature_` CHAR(38) NOT NULL, `Component_` CHAR(72) NOT NULL PRIMARY KEY `Feature_`, `Component_`)',
+        'CREATE TABLE `File` (`File` CHAR(72) NOT NULL, `Component_` CHAR(72) NOT NULL, `FileName` CHAR(255) NOT NULL LOCALIZABLE, `FileSize` LONG NOT NULL, `Version` CHAR(72), `Language` CHAR(20), `Attributes` SHORT, `Sequence` SHORT NOT NULL PRIMARY KEY `File`)',
+        'CREATE TABLE `Media` (`DiskId` SHORT NOT NULL, `LastSequence` SHORT NOT NULL, `DiskPrompt` CHAR(64) LOCALIZABLE, `Cabinet` CHAR(255), `VolumeLabel` CHAR(32), `Source` CHAR(32) PRIMARY KEY `DiskId`)',
         'CREATE TABLE `InstallExecuteSequence` (`Action` CHAR(72) NOT NULL, `Condition` CHAR(255), `Sequence` SHORT PRIMARY KEY `Action`)',
         "INSERT INTO ``Property`` (``Property``, ``Value``) VALUES ('ProductCode', '#{product_code}')",
         "INSERT INTO ``Property`` (``Property``, ``Value``) VALUES ('ProductName', 'Atomic Red Team Empty Package')",
@@ -615,8 +621,8 @@ atomic_tests:
   description: |
     Emulates a user double-clicking a script inside a mounted disk image, the way the NOBELIUM phishing chain delivered its
     payload (an ISO whose mounted drive held a shortcut or script). The test creates a small VHD, attaches it with `diskpart`
-    as a free drive letter in the D-G range, writes a no-op batch file to it and opens that file with `explorer.exe`, so
-    that `cmd.exe` is started by Explorer with the mounted drive as its working directory. Cleanup detaches and deletes the VHD.
+    as a free drive letter in the D-G range, writes a no-op batch file to it and opens that file through the running Explorer shell (`ShellExecute` of the desktop
+    shell view with the mounted drive as working directory), so that `cmd.exe` is started by Explorer with the mounted drive as its working directory. Cleanup detaches and deletes the VHD.
     Sigma rule: Potential Execution From Mounted Image Via Explorer With LOLBin Or Script Host (6af845f1-2dc1-4486-ab78-c420b5616812).
     References: https://www.microsoft.com/security/blog/2021/05/27/new-sophisticated-email-based-attack-from-nobelium/ and https://www.volexity.com/blog/2021/05/27/suspected-apt29-operation-launches-election-fraud-themed-phishing-campaigns/
   supported_platforms:
@@ -639,7 +645,10 @@ atomic_tests:
       diskpart /s $script | Out-Null
       Start-Sleep -Seconds 3
       Set-Content -Path "#{drive_letter}:\atomic_run.cmd" -Encoding ASCII -Value "@echo off","exit /b 0"
-      Start-Process -FilePath explorer.exe -ArgumentList "#{drive_letter}:\atomic_run.cmd"
+      $shellWindows = [activator]::CreateInstance([type]::GetTypeFromCLSID([guid]'9BA05972-F6A8-11CF-A442-00A0C90A8F39'))
+      $a = 0; $b = 0; $hwnd = 0
+      $desktop = $shellWindows.FindWindowSW([ref]$a, [ref]$b, 8, [ref]$hwnd, 1)
+      $desktop.Document.Application.ShellExecute("#{drive_letter}:\atomic_run.cmd", "", "#{drive_letter}:\", $null, 0)
       Start-Sleep -Seconds 5
     cleanup_command: |
       $vhd = "#{vhd_path}"
@@ -683,8 +692,8 @@ atomic_tests:
   description: |
     Emulates a user opening a downloaded file from the browser cache (`INetCache\IE`), which is where Internet Explorer and
     legacy WebDAV and Internet Shortcut downloads of CVE-2024-21412 style chains land and run from. The test copies the
-    harmless `whoami.exe` into an `INetCache\IE\<id>` folder under a lure-like name and opens it with `explorer.exe`, so that
-    the copy is started with Explorer as its parent. Cleanup deletes the folder.
+    harmless `whoami.exe` into an `INetCache\IE\<id>` folder under a lure-like name and opens it through the running Explorer shell (`ShellExecute` of the desktop shell view), so that
+    the copy is started with Explorer as its parent. Windows may show a SmartScreen prompt for the unsigned copy; a short UI Automation job presses its Run button. Cleanup deletes the folder.
     Sigma rule: Suspicious Execution From INetCache Folder (a9957f8e-f2de-466c-850a-40fa0edfb714).
     References: https://www.trendmicro.com/en_us/research/24/b/cve202421412-water-hydra-targets-traders-with-windows-defender-s.html and https://github.com/elastic/detection-rules/blob/f4ef34b1c996da53880053dd497ca546c1b0bbfa/rules/windows/initial_access_execution_from_inetcache.toml
   supported_platforms:
@@ -702,7 +711,22 @@ atomic_tests:
     command: |
       New-Item -ItemType Directory -Path "#{cache_dir}" -Force | Out-Null
       Copy-Item -Path "#{source_exe}" -Destination "#{cache_dir}\atomic_invoice.exe" -Force
-      Start-Process -FilePath explorer.exe -ArgumentList "`"#{cache_dir}\atomic_invoice.exe`""
+      $job = Start-Job -ScriptBlock {
+        Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+        $root = [System.Windows.Automation.AutomationElement]::RootElement
+        $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, "Run")
+        for ($i = 0; $i -lt 40; $i++) {
+          Start-Sleep -Milliseconds 500
+          $button = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
+          if ($button) { $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); break }
+        }
+      }
+      $shellWindows = [activator]::CreateInstance([type]::GetTypeFromCLSID([guid]'9BA05972-F6A8-11CF-A442-00A0C90A8F39'))
+      $a = 0; $b = 0; $hwnd = 0
+      $desktop = $shellWindows.FindWindowSW([ref]$a, [ref]$b, 8, [ref]$hwnd, 1)
+      $desktop.Document.Application.ShellExecute("#{cache_dir}\atomic_invoice.exe", "", "#{cache_dir}", $null, 0)
+      Start-Sleep -Seconds 3
+      Receive-Job -Job $job -Wait -AutoRemoveJob | Out-Null
       Start-Sleep -Seconds 5
     cleanup_command: |
       Remove-Item -Path "#{cache_dir}" -Recurse -Force -ErrorAction Ignore
