@@ -576,7 +576,7 @@ atomic_tests:
     value_name:
       description: Name of the value, it must start with Application Restart #.
       type: string
-      default: Application Restart #99
+      default: 'Application Restart #99'
     command_line:
       description: Benign command line stored in the value.
       type: string
