@@ -184,7 +184,7 @@ atomic_tests:
       $cfgDn = (Get-ADRootDSE).configurationNamingContext
       $dn = "CN=OID,CN=Public Key Services,CN=Services,$cfgDn"
       $acl = Get-Acl -Path "AD:\$dn" -Audit
-      $found = $acl.GetAuditRules($true, $false, [System.Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq "S-1-1-0" -and (([int]$_.ActiveDirectoryRights -band 32) -eq 32) -and ($_.AuditFlags -match "Success") }
+      $found = $acl.GetAuditRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq "S-1-1-0" -and (([int]$_.ActiveDirectoryRights -band 32) -eq 32) -and ($_.AuditFlags -match "Success") }
       if ($found) { exit 0 } else { exit 1 }
     get_prereq_command: |
       Import-Module ActiveDirectory
@@ -192,7 +192,7 @@ atomic_tests:
       $cfgDn = (Get-ADRootDSE).configurationNamingContext
       $dn = "CN=OID,CN=Public Key Services,CN=Services,$cfgDn"
       $acl = Get-Acl -Path "AD:\$dn" -Audit
-      $rule = New-Object System.DirectoryServices.ActiveDirectoryAuditRule([System.Security.Principal.SecurityIdentifier]"S-1-1-0", "WriteProperty", "Success", "All")
+      $rule = New-Object System.DirectoryServices.ActiveDirectoryAuditRule([System.Security.Principal.SecurityIdentifier]"S-1-1-0", [System.DirectoryServices.ActiveDirectoryRights]"WriteProperty", [System.Security.AccessControl.AuditFlags]"Success", [System.DirectoryServices.ActiveDirectorySecurityInheritance]"All")
       $acl.AddAuditRule($rule)
       Set-Acl -Path "AD:\$dn" -AclObject $acl
   executor:
@@ -263,7 +263,7 @@ atomic_tests:
       $cfgDn = (Get-ADRootDSE).configurationNamingContext
       $dn = "CN=Public Key Services,CN=Services,$cfgDn"
       $acl = Get-Acl -Path "AD:\$dn" -Audit
-      $found = $acl.GetAuditRules($true, $false, [System.Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq "S-1-1-0" -and (([int]$_.ActiveDirectoryRights -band 262176) -eq 262176) -and ($_.AuditFlags -match "Success") }
+      $found = $acl.GetAuditRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq "S-1-1-0" -and (([int]$_.ActiveDirectoryRights -band 262176) -eq 262176) -and ($_.AuditFlags -match "Success") }
       if ($found) { exit 0 } else { exit 1 }
     get_prereq_command: |
       Import-Module ActiveDirectory
@@ -271,7 +271,7 @@ atomic_tests:
       $cfgDn = (Get-ADRootDSE).configurationNamingContext
       $dn = "CN=Public Key Services,CN=Services,$cfgDn"
       $acl = Get-Acl -Path "AD:\$dn" -Audit
-      $rule = New-Object System.DirectoryServices.ActiveDirectoryAuditRule([System.Security.Principal.SecurityIdentifier]"S-1-1-0", "WriteProperty, WriteDacl", "Success", "All")
+      $rule = New-Object System.DirectoryServices.ActiveDirectoryAuditRule([System.Security.Principal.SecurityIdentifier]"S-1-1-0", [System.DirectoryServices.ActiveDirectoryRights]"WriteProperty, WriteDacl", [System.Security.AccessControl.AuditFlags]"Success", [System.DirectoryServices.ActiveDirectorySecurityInheritance]"All")
       $acl.AddAuditRule($rule)
       Set-Acl -Path "AD:\$dn" -AclObject $acl
   executor:
@@ -343,7 +343,7 @@ atomic_tests:
       $cfgDn = (Get-ADRootDSE).configurationNamingContext
       $dn = "CN=Certificate Templates,CN=Public Key Services,CN=Services,$cfgDn"
       $acl = Get-Acl -Path "AD:\$dn" -Audit
-      $found = $acl.GetAuditRules($true, $false, [System.Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq "S-1-1-0" -and (([int]$_.ActiveDirectoryRights -band 32) -eq 32) -and ($_.AuditFlags -match "Success") }
+      $found = $acl.GetAuditRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq "S-1-1-0" -and (([int]$_.ActiveDirectoryRights -band 32) -eq 32) -and ($_.AuditFlags -match "Success") }
       if ($found) { exit 0 } else { exit 1 }
     get_prereq_command: |
       Import-Module ActiveDirectory
@@ -351,7 +351,7 @@ atomic_tests:
       $cfgDn = (Get-ADRootDSE).configurationNamingContext
       $dn = "CN=Certificate Templates,CN=Public Key Services,CN=Services,$cfgDn"
       $acl = Get-Acl -Path "AD:\$dn" -Audit
-      $rule = New-Object System.DirectoryServices.ActiveDirectoryAuditRule([System.Security.Principal.SecurityIdentifier]"S-1-1-0", "WriteProperty", "Success", "All")
+      $rule = New-Object System.DirectoryServices.ActiveDirectoryAuditRule([System.Security.Principal.SecurityIdentifier]"S-1-1-0", [System.DirectoryServices.ActiveDirectoryRights]"WriteProperty", [System.Security.AccessControl.AuditFlags]"Success", [System.DirectoryServices.ActiveDirectorySecurityInheritance]"All")
       $acl.AddAuditRule($rule)
       Set-Acl -Path "AD:\$dn" -AclObject $acl
   executor:
@@ -425,7 +425,7 @@ atomic_tests:
       $cfgDn = (Get-ADRootDSE).configurationNamingContext
       $dn = "CN=Certificate Templates,CN=Public Key Services,CN=Services,$cfgDn"
       $acl = Get-Acl -Path "AD:\$dn" -Audit
-      $found = $acl.GetAuditRules($true, $false, [System.Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq "S-1-1-0" -and (([int]$_.ActiveDirectoryRights -band 32) -eq 32) -and ($_.AuditFlags -match "Success") }
+      $found = $acl.GetAuditRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq "S-1-1-0" -and (([int]$_.ActiveDirectoryRights -band 32) -eq 32) -and ($_.AuditFlags -match "Success") }
       if ($found) { exit 0 } else { exit 1 }
     get_prereq_command: |
       Import-Module ActiveDirectory
@@ -433,7 +433,7 @@ atomic_tests:
       $cfgDn = (Get-ADRootDSE).configurationNamingContext
       $dn = "CN=Certificate Templates,CN=Public Key Services,CN=Services,$cfgDn"
       $acl = Get-Acl -Path "AD:\$dn" -Audit
-      $rule = New-Object System.DirectoryServices.ActiveDirectoryAuditRule([System.Security.Principal.SecurityIdentifier]"S-1-1-0", "WriteProperty", "Success", "All")
+      $rule = New-Object System.DirectoryServices.ActiveDirectoryAuditRule([System.Security.Principal.SecurityIdentifier]"S-1-1-0", [System.DirectoryServices.ActiveDirectoryRights]"WriteProperty", [System.Security.AccessControl.AuditFlags]"Success", [System.DirectoryServices.ActiveDirectorySecurityInheritance]"All")
       $acl.AddAuditRule($rule)
       Set-Acl -Path "AD:\$dn" -AclObject $acl
   executor:
