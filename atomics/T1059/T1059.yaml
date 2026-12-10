@@ -39,40 +39,55 @@ atomic_tests:
 - name: macOS Script Editor Runs A Shell Command
   auto_generated_guid: afe14e19-ef3f-4175-bca1-047c4869a934
   description: |
-    Compiles an AppleScript that calls `do shell script` (a curl request to a closed loopback port), opens it in Script Editor and runs it from there, so the shell
-    process is a child of the Script Editor process, the pattern of malicious AppleScript lures that ask the user to open and run a script in Script Editor.
+    Compiles an AppleScript that calls `do shell script` (a curl request to a loopback listener started by the test on an ephemeral port), opens it in Script Editor
+    and starts it with the Script Editor Run shortcut (Cmd+R) sent through System Events, so the shell process is a child of the Script Editor process, the pattern of
+    malicious AppleScript lures that ask the user to open and run a script in Script Editor.
+    A scripted `run` Apple event to Script Editor does not exist (its dictionary has no run command) and a `do shell script` sent with `tell application "Script Editor"`
+    is executed by osascript, not by Script Editor, so the Run command has to come from the UI.
     Exercises the Sigma rule "Suspicious Execution via macOS Script Editor" (proc_creation_macos_susp_execution_macos_script_editor.yml).
-    Needs a logged-in graphical session, and the terminal that runs the test may need Automation permission for Script Editor (System Settings > Privacy & Security).
+    Needs a logged-in graphical session. The terminal (or ssh daemon wrapper) that runs the test needs the Accessibility permission and the Automation permission for
+    System Events and Script Editor (System Settings > Privacy & Security); macOS prompts for the Automation ones on first use, the Accessibility one has to be granted by hand.
   supported_platforms:
   - macos
-  input_arguments:
-    script_dir:
-      description: Private directory (created by the test with mode 0700, removed by cleanup) that receives the compiled script
-      type: path
-      default: /tmp/atomic-red-team-script-editor
-    shell_command:
-      description: Shell command run by the script (must not contain double quotes)
-      type: string
-      default: curl -s -m 3 -o /dev/null http://127.0.0.1:9/; true
   dependency_executor_name: sh
   dependencies:
   - description: |
-      Script Editor must be installed
+      Script Editor, osacompile and perl must be present
     prereq_command: |
-      test -d "/System/Applications/Utilities/Script Editor.app"
+      test -d "/System/Applications/Utilities/Script Editor.app" && command -v osacompile >/dev/null && command -v perl >/dev/null
     get_prereq_command: |
-      echo "Script Editor ships with macOS"
+      echo "Script Editor, osacompile and perl ship with macOS"
+  - description: |
+      The invoking process must have the Accessibility permission (needed to send Cmd+R through System Events)
+    prereq_command: |
+      osascript -e 'tell application "System Events" to tell process "Finder" to get name of menu bar 1' >/dev/null 2>&1
+    get_prereq_command: |
+      echo "Grant Accessibility (and Automation for System Events) to the terminal or ssh wrapper that runs this test: System Settings > Privacy & Security > Accessibility"
   executor:
     name: sh
     elevation_required: false
     command: |
-      mkdir -m 700 "#{script_dir}" || exit 1
-      osacompile -o "#{script_dir}/art.scpt" -e 'do shell script "#{shell_command}"'
-      open -a "Script Editor" "#{script_dir}/art.scpt"
+      D=$(mktemp -d -t art-script-editor) || exit 1
+      chmod 700 "$D"
+      perl -MIO::Socket::INET -e '$s=IO::Socket::INET->new(Listen=>5,LocalAddr=>"127.0.0.1",LocalPort=>0,Proto=>"tcp") or die; open F,">$ARGV[0]/port"; print F $s->sockport; close F; $SIG{ALRM}=sub{exit}; alarm 120; while($c=$s->accept){open H,">>$ARGV[0]/hits"; print H "1\n"; close H; select(undef,undef,undef,1); print $c "HTTP/1.0 200 OK\r\nContent-Length: 0\r\n\r\n"; close $c}' "$D" >/dev/null 2>&1 &
+      echo $! > "$D/listener.pid"
+      for i in $(seq 1 20); do [ -s "$D/port" ] && break; sleep 0.5; done
+      P=$(cat "$D/port") || exit 1
+      osacompile -o "$D/art.scpt" -e "do shell script \"curl -s -m 3 -o /dev/null http://127.0.0.1:$P/; true\"" || exit 1
+      open -a "Script Editor" "$D/art.scpt"
       sleep 5
-      osascript -e 'tell application "Script Editor" to run front document'
-      sleep 5
+      osascript -e 'tell application "Script Editor" to activate' -e 'delay 2' -e 'tell application "System Events" to tell process "Script Editor" to keystroke "r" using {command down}'
+      for i in $(seq 1 30); do [ -s "$D/hits" ] && break; sleep 1; done
+      test -s "$D/hits" && echo "loopback listener received the request sent from Script Editor"
     cleanup_command: |
       osascript -e 'tell application "Script Editor" to close every document saving no' 2>/dev/null || true
       osascript -e 'tell application "Script Editor" to quit' 2>/dev/null || true
-      if [ -d "#{script_dir}" ] && [ ! -L "#{script_dir}" ] && [ -O "#{script_dir}" ]; then rm -rf "#{script_dir}"; fi
+      for d in "${TMPDIR:-/tmp}"/art-script-editor.*; do
+        [ -d "$d" ] && [ ! -L "$d" ] && [ -O "$d" ] || continue
+        if [ -f "$d/listener.pid" ]; then
+          pid=$(cat "$d/listener.pid")
+          [ "$(ps -p "$pid" -o comm= 2>/dev/null)" = "perl" ] && kill "$pid" 2>/dev/null
+        fi
+        rm -rf "$d"
+      done
+      true
