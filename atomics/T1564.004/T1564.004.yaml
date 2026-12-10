@@ -164,7 +164,7 @@ atomic_tests:
     command: |
       New-Item -ItemType Directory -Path "#{work_folder}" -Force | Out-Null
       Set-Content -Path "#{work_folder}\host.txt" -Value "Atomic Red Team host file"
-      cmd.exe /c copy /b "#{payload_source}" "#{work_folder}\host.txt:payload.exe"
+      Set-Content -Path "#{work_folder}\host.txt" -Stream payload.exe -Value ([System.IO.File]::ReadAllBytes("#{payload_source}")) -Encoding Byte
       Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = "#{work_folder}\host.txt:payload.exe" }
       Start-Sleep -Seconds 3
     cleanup_command: |
