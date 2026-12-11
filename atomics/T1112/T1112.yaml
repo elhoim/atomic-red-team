@@ -1704,5 +1704,6 @@ atomic_tests:
       reg.exe add "HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Driver Signing" /v BehaviorOnFailedVerify /t REG_DWORD /d #{behavior} /f
     cleanup_command: |
       reg.exe delete "HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Driver Signing" /v BehaviorOnFailedVerify /f >nul 2>&1
+      powershell.exe -NoProfile -Command "$k = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Driver Signing'; if ((Test-Path $k) -and -not (Get-Item $k).GetValueNames() -and -not (Get-Item $k).SubKeyCount) { Remove-Item $k }"
     name: command_prompt
     elevation_required: true
