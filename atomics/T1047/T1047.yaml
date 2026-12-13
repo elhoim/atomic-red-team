@@ -364,3 +364,25 @@ atomic_tests:
       Remove-Item "#{program_path}" -Force -ErrorAction Ignore
       if (Test-Path -Path "$env:TEMP\ads_created"){Remove-Item -Path "#{ads_host}" -ErrorAction Ignore} else {Remove-Item -Path "#{ads_host}" -Stream "ApplicationData" -ErrorAction Ignore}
       Remove-Item -Path "$env:TEMP\ads_created" -Force -ErrorAction Ignore
+- name: WMI Tester Utility Execution
+  auto_generated_guid: 0b2096fb-aa82-4b3b-ba49-6493326d566f
+  description: |
+    Starts `wbemtest.exe`, the WMI Tester GUI utility that lets an operator connect to a WMI namespace and run queries
+    and method calls by hand. Adversaries with interactive access use it as an alternative to wmic.exe and PowerShell.
+    The test starts the tool and closes it after a few seconds; it makes no WMI request.
+    Exercises the Sigma rule "WMI Tester Utility Execution" (elhoim/sigma#297).
+  supported_platforms:
+  - windows
+  input_arguments:
+    run_seconds:
+      description: Seconds the tool stays open before it is closed.
+      type: integer
+      default: 3
+  executor:
+    command: |
+      Start-Process -FilePath "$env:windir\System32\wbem\wbemtest.exe"
+      Start-Sleep -Seconds #{run_seconds}
+      Stop-Process -Name wbemtest -Force -ErrorAction Ignore
+    cleanup_command: |
+      Stop-Process -Name wbemtest -Force -ErrorAction Ignore
+    name: powershell
