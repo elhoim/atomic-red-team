@@ -107,3 +107,71 @@ atomic_tests:
       Start-Sleep -Milliseconds 500
       [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
   
+- name: DISM Enabling the WSL and Virtual Machine Platform Features
+  auto_generated_guid: 15cc637f-b863-5c33-970b-d3fac3cb4ce7
+  description: |
+    Adversaries enable the Windows Subsystem for Linux (and the Virtual Machine Platform it relies on) with DISM, to run payloads and tools inside a Linux distribution that Windows security tools do not see (T1202, indirect command execution).
+    By default the test runs `dism.exe /enable-feature` against a non-existent offline image path, so DISM fails right after start and no feature is changed; the command line is what is tested. Set `dism_target` to `/online` to really enable the features (a restart is then needed, and cleanup disables them again).
+    Exercises the Sigma rule "Potential Suspicious Windows Feature Enabled - WSL Via DISM".
+    References: https://learn.microsoft.com/en-us/windows/wsl/install-manual and https://github.com/elastic/detection-rules/blob/f4ef34b1c996da53880053dd497ca546c1b0bbfa/rules/windows/defense_evasion_wsl_enabled_via_dism.toml
+  supported_platforms:
+  - windows
+  input_arguments:
+    dism_target:
+      description: 'DISM image selection. The default is an image that does not exist; use /online to change the running system.'
+      type: string
+      default: /Image:C:\AtomicRedTeamNoSuchImage
+  executor:
+    command: |
+      dism.exe #{dism_target} /enable-feature /featurename:Microsoft-Windows-Subsystem-Linux /norestart
+      dism.exe #{dism_target} /enable-feature /featurename:VirtualMachinePlatform /norestart
+    cleanup_command: |
+      if /I "#{dism_target}"=="/online" (
+        dism.exe /online /disable-feature /featurename:Microsoft-Windows-Subsystem-Linux /norestart
+        dism.exe /online /disable-feature /featurename:VirtualMachinePlatform /norestart
+      )
+    name: command_prompt
+    elevation_required: true
+- name: Rundll32 Execution Without Parameters
+  auto_generated_guid: dac07a13-0f93-53e6-a963-71cdff7837ff
+  description: |
+    `rundll32.exe` is normally started with a DLL and an export name. A bare `rundll32.exe` is typically the host process of a code injection, started to be injected into by C2 frameworks (for example the default spawn-to process of Cobalt Strike).
+    The test starts `rundll32.exe` by its full path without any argument, once through `cmd.exe /c` (command line without quotes) and once through `Start-Process` (quoted command line with a trailing space), and ends the processes if they are still there after a few seconds.
+    Exercises the Sigma rule "Rundll32 Execution Without CommandLine Parameters".
+    References: https://www.cobaltstrike.com/help-opsec and https://twitter.com/ber_m1ng/status/1397948048135778309
+  supported_platforms:
+  - windows
+  executor:
+    command: |
+      $t0 = Get-Date
+      Start-Process -FilePath "cmd.exe" -ArgumentList "/c $env:windir\System32\rundll32.exe" -WindowStyle Hidden | Out-Null
+      Start-Process -FilePath "$env:windir\System32\rundll32.exe" | Out-Null
+      Start-Sleep -Seconds 4
+      Get-Process -Name rundll32 -ErrorAction Ignore | Where-Object { $_.StartTime -ge $t0 } | Stop-Process -Force -ErrorAction Ignore
+    name: powershell
+- name: WSL Distribution Registration in the Lxss Registry Key
+  auto_generated_guid: e5d15aa0-c425-5fcc-b2df-8f8c14cf3cca
+  description: |
+    Every Windows Subsystem for Linux distribution is registered under `HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss\{GUID}`, and the `PackageFamilyName` value is written when a distribution is installed from a Store package or registered with `wsl --import`.
+    The test writes a fake distribution registration (the key is made up and refers to no root file system) so that the registry event can be observed without installing WSL. Cleanup removes the key.
+    Exercises the Sigma rule "WSL Distribution Registered Via Lxss Registry Key".
+    References: https://learn.microsoft.com/en-us/windows/wsl/disk-space and https://learn.microsoft.com/en-us/windows/wsl/basic-commands
+  supported_platforms:
+  - windows
+  input_arguments:
+    distro_guid:
+      description: GUID of the fake distribution.
+      type: string
+      default: '{11111111-1111-1111-1111-111111111111}'
+    package_family_name:
+      description: Value written to PackageFamilyName.
+      type: string
+      default: AtomicTestDistro_8wekyb3d8bbwe
+  executor:
+    command: |
+      if (-not (Test-Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss\#{distro_guid}")) { New-Item -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss\#{distro_guid}" -Force | Out-Null }
+      New-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss\#{distro_guid}" -Name "PackageFamilyName" -Value "#{package_family_name}" -PropertyType String -Force | Out-Null
+    cleanup_command: |
+      Remove-Item -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss\#{distro_guid}" -Recurse -Force -ErrorAction Ignore
+      $k = Get-Item -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss" -ErrorAction Ignore; if ($k -and $k.SubKeyCount -eq 0 -and $k.ValueCount -eq 0) { Remove-Item -Path $k.PSPath -Force -ErrorAction Ignore }
+    name: powershell
