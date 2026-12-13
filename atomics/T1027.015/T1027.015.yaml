@@ -1,0 +1,32 @@
+attack_technique: T1027.015
+display_name: "Obfuscated Files or Information: Compression"
+atomic_tests:
+- name: Decode a Compressed and Base64 Encoded Payload in PowerShell
+  auto_generated_guid: 1c8ca675-701a-46ce-a60a-6981b2b2789a
+  description: |
+    Obfuscated PowerShell payloads are often stored as a Base64 string of Deflate or Gzip compressed data that the script decodes and decompresses in memory.
+    The test builds such a string from a benign text, then decodes it with `FromBase64String` and `IO.Compression.GzipStream` in `Decompress` mode and prints the text.
+    Nothing is executed. The script block log of the process contains the stream, Base64 and decompress keywords that the rule searches.
+    Exercises the Sigma rule "Potential Compressed And Base64 Encoded Payload Decoding In PowerShell Script" (85b2670c-0037-4212-90b5-6b1d88f0c53c).
+    PowerShell script block logging must be enabled.
+  supported_platforms:
+  - windows
+  input_arguments:
+    plain_text:
+      description: Benign text that is compressed, encoded and decoded.
+      type: string
+      default: AtomicTest compressed payload placeholder
+  executor:
+    command: |
+      $in = New-Object IO.MemoryStream (,[Text.Encoding]::UTF8.GetBytes("#{plain_text}"))
+      $out = New-Object IO.MemoryStream
+      $gz = New-Object IO.Compression.GzipStream($out, [IO.Compression.CompressionMode]::Compress)
+      $in.CopyTo($gz); $gz.Close()
+      $b64 = [Convert]::ToBase64String($out.ToArray())
+      $bytes = [Convert]::FromBase64String($b64)
+      $src = New-Object IO.MemoryStream (,$bytes)
+      $dec = New-Object IO.Compression.GzipStream($src, [IO.Compression.CompressionMode]::Decompress)
+      $rd = New-Object IO.StreamReader($dec)
+      Write-Host $rd.ReadToEnd()
+    name: powershell
+    elevation_required: false
