@@ -213,3 +213,29 @@ atomic_tests:
       Stop-Process -Name "notepad","PowerPnt" -ErrorAction Ignore
       Start-Sleep 3
       Remove-Item "$env:APPDATA\Microsoft\AddIns\notepad.ppam"  -ErrorAction Ignore
+- name: Office Add-in File In The Command Line Of A Process Named After An Office Application
+  auto_generated_guid: 36777a99-c43a-4779-bd32-7ae8f280254f
+  description: |
+    Copies the genuine `cmd.exe` to a throwaway folder as `EXCEL.EXE` and `WINWORD.EXE` and starts them with a `.xll` and a
+    `.wll` add-in path in a user-writable folder, once from PowerShell and once from `cmd.exe`. The add-in
+    paths are only echoed and no add-in exists. Office does not have to be installed. Cleanup removes the folder.
+    Sigma rule: Potential Malicious Office Add-In Opened From Suspicious Location Or Parent.
+    References: https://labs.reversec.com/posts/2017/04/add-in-opportunities-for-office-persistence and https://unit42.paloaltonetworks.com/excel-add-ins-malicious-xll-files-agent-tesla/
+  supported_platforms:
+  - windows
+  input_arguments:
+    work_dir:
+      description: 'Throwaway folder that holds the renamed copies.'
+      type: path
+      default: 'C:\Users\Public\AtomicRedTeam\OfficeAddin'
+  executor:
+    command: |
+      New-Item -ItemType Directory -Path "#{work_dir}" -Force | Out-Null
+      Copy-Item -Path "$env:SystemRoot\System32\cmd.exe" -Destination "#{work_dir}\EXCEL.EXE" -Force
+      Copy-Item -Path "$env:SystemRoot\System32\cmd.exe" -Destination "#{work_dir}\WINWORD.EXE" -Force
+      Start-Process -FilePath "#{work_dir}\EXCEL.EXE" -ArgumentList '/c echo C:\Users\Public\AtomicRedTeam\art.xll' -Wait -WindowStyle Hidden
+      cmd.exe /c "#{work_dir}\WINWORD.EXE /c echo C:\Users\Public\Downloads\art.wll"
+    cleanup_command: |
+      Remove-Item -Path "#{work_dir}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: false
