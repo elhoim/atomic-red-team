@@ -1,0 +1,37 @@
+attack_technique: T1565.001
+display_name: "Data Manipulation: Stored Data Manipulation"
+atomic_tests:
+- name: Modify the Windows Hosts File
+  auto_generated_guid: 9e87d5f0-d4a9-4f7d-a53e-46301d31699f
+  description: |
+    Backs up the Windows hosts file and rewrites it with an extra entry that maps a name to the loopback address.
+    Adversaries edit the hosts file to redirect or block names (for example security vendor update sites) without
+    touching DNS. The file is rewritten as a whole, which is the file overwrite that file monitoring sees (an append
+    to the open file does not create a file event). The entry uses a name under the reserved `.invalid` top level domain.
+    The cleanup restores the original bytes from the backup.
+    Exercises the Sigma rule "Windows Hosts File Created Or Modified" (elhoim/sigma#112).
+  supported_platforms:
+  - windows
+  input_arguments:
+    hosts_entry:
+      description: Line added to the hosts file.
+      type: string
+      default: 127.0.0.1 atomic-red-team.invalid
+    backup_path:
+      description: Where the original hosts file is saved for the cleanup.
+      type: path
+      default: $env:TEMP\atomic-hosts.bak
+  executor:
+    command: |
+      $hosts = "$env:windir\System32\drivers\etc\hosts"
+      Copy-Item $hosts "#{backup_path}" -Force
+      $original = [IO.File]::ReadAllText($hosts)
+      [IO.File]::WriteAllText($hosts, $original + "`r`n#{hosts_entry}`r`n", (New-Object System.Text.UTF8Encoding($false)))
+    cleanup_command: |
+      $hosts = "$env:windir\System32\drivers\etc\hosts"
+      if (Test-Path "#{backup_path}") {
+        [IO.File]::WriteAllBytes($hosts, [IO.File]::ReadAllBytes("#{backup_path}"))
+        Remove-Item "#{backup_path}" -Force -ErrorAction Ignore
+      }
+    name: powershell
+    elevation_required: true
