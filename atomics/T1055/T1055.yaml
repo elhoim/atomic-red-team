@@ -393,3 +393,84 @@ atomic_tests:
     cleanup_command: 'Get-Process -Name Notepad -ErrorAction SilentlyContinue | Stop-Process -Force'
     name: powershell
     elevation_required: true
+- name: Dridex Style svchost.exe And Excel To regsvr32 Process Chains
+  auto_generated_guid: 03e7fa5b-da1c-482e-a951-8d2872a2066a
+  description: |
+    Emulates two process chains of Dridex. A copy of the genuine `svchost.exe` in a throwaway folder is started with a
+    `C:\Users\...\Desktop\` argument by a renamed copy of `cmd.exe`, so that `svchost.exe` runs from a user folder with a
+    non-System32 parent. A second renamed copy of `cmd.exe` named `excel.exe` starts `regsvr32.exe -s` to unregister a
+    file that does not exist. `svchost.exe` exits at once without service arguments. Cleanup removes the folder.
+    Sigma rule: Potential Dridex Activity.
+    Reference: https://redcanary.com/threat-detection-report/threats/dridex/
+  supported_platforms:
+  - windows
+  input_arguments:
+    work_dir:
+      description: 'Throwaway folder that holds the renamed copies.'
+      type: path
+      default: 'C:\Users\Public\AtomicRedTeam\Dridex'
+  executor:
+    command: |
+      New-Item -ItemType Directory -Path "#{work_dir}" -Force | Out-Null
+      Copy-Item -Path "$env:SystemRoot\System32\cmd.exe" -Destination "#{work_dir}\launcher.exe" -Force
+      Copy-Item -Path "$env:SystemRoot\System32\cmd.exe" -Destination "#{work_dir}\excel.exe" -Force
+      Copy-Item -Path "$env:SystemRoot\System32\svchost.exe" -Destination "#{work_dir}\svchost.exe" -Force
+      Start-Process -FilePath "#{work_dir}\launcher.exe" -ArgumentList '/c "#{work_dir}\svchost.exe" C:\Users\Public\Desktop\AtomicTest' -Wait -WindowStyle Hidden
+      Start-Process -FilePath "#{work_dir}\excel.exe" -ArgumentList '/c regsvr32.exe -s -u C:\Users\Public\AtomicTest.ocx' -Wait -WindowStyle Hidden
+    cleanup_command: |
+      Remove-Item -Path "#{work_dir}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: false
+- name: Executable And DLL Files Written By A Process Named mobsync.exe
+  auto_generated_guid: 92551034-043e-44c3-b51f-256333a69388
+  description: |
+    Copies the genuine `cmd.exe` to a throwaway folder as `mobsync.exe` and uses it to copy a harmless executable to
+    files ending in `.exe` and `.dll`. Malware hollows or impersonates `mobsync.exe` to drop payloads. No injection is
+    performed. Cleanup removes the folder.
+    Sigma rule: Created Files by Microsoft Sync Center.
+    Reference: https://redcanary.com/blog/intelligence-insights-november-2021/
+  supported_platforms:
+  - windows
+  input_arguments:
+    work_dir:
+      description: 'Throwaway folder that holds the renamed copy and the written files.'
+      type: path
+      default: 'C:\Users\Public\AtomicRedTeam\Mobsync'
+  executor:
+    command: |
+      New-Item -ItemType Directory -Path "#{work_dir}" -Force | Out-Null
+      Copy-Item -Path "$env:SystemRoot\System32\cmd.exe" -Destination "#{work_dir}\mobsync.exe" -Force
+      Start-Process -FilePath "#{work_dir}\mobsync.exe" -ArgumentList '/c copy /Y %SystemRoot%\System32\whoami.exe #{work_dir}\atomic_dropped.exe & copy /Y %SystemRoot%\System32\whoami.exe #{work_dir}\atomic_dropped.dll' -Wait -WindowStyle Hidden
+    cleanup_command: |
+      Remove-Item -Path "#{work_dir}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: false
+- name: Outbound Connection From A Process Named mobsync.exe
+  auto_generated_guid: 38e07d39-6101-4d29-84df-6884b8dcd869
+  description: |
+    Copies `powershell.exe` to a throwaway folder as `mobsync.exe` and attempts a TCP connection to an address of the
+    documentation range 192.0.2.0/24 (RFC 5737), which is not in the private ranges excluded by the rule and is not routable.
+    The attempt times out after 3 seconds. Cleanup removes the folder.
+    Sigma rule: Microsoft Sync Center Suspicious Network Connections.
+    Reference: https://redcanary.com/blog/intelligence-insights-november-2021/
+  supported_platforms:
+  - windows
+  input_arguments:
+    work_dir:
+      description: 'Throwaway folder that holds the renamed copy and the connect script.'
+      type: path
+      default: 'C:\Users\Public\AtomicRedTeam\MobsyncNet'
+    target_ip:
+      description: 'Documentation-range address the connection is attempted to.'
+      type: string
+      default: '192.0.2.1'
+  executor:
+    command: |
+      New-Item -ItemType Directory -Path "#{work_dir}" -Force | Out-Null
+      Copy-Item -Path "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Destination "#{work_dir}\mobsync.exe" -Force
+      Set-Content -Path "#{work_dir}\connect.ps1" -Value '$c = New-Object Net.Sockets.TcpClient; $r = $c.BeginConnect("#{target_ip}", 80, $null, $null); [void]$r.AsyncWaitHandle.WaitOne(3000); $c.Close()'
+      & "#{work_dir}\mobsync.exe" -NoProfile -ExecutionPolicy Bypass -File "#{work_dir}\connect.ps1"
+    cleanup_command: |
+      Remove-Item -Path "#{work_dir}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: false
