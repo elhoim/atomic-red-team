@@ -97,3 +97,36 @@ atomic_tests:
       rm -f #{output_file}
     name: sh
     elevation_required: true
+- name: Append A Fake Account To /etc/passwd With tee
+  auto_generated_guid: 3eb3623d-b8e8-4d7a-9f13-99b528447ce8
+  description: |
+    Appends a fake local account entry to /etc/passwd with tee, outside of the regular account management tools (useradd, usermod, vipw, ...).
+    The entry uses the nologin shell and the nogroup group, and is removed again by the cleanup command.
+    Exercises the Sigma rule "Potential Linux Account Credential Files Modification By Uncommon Process" (file_event_lnx_credential_files_modified.yml).
+    Requires a file event source that logs writes to /etc/passwd with the writing process image (for example auditd or an EDR file sensor).
+  supported_platforms:
+  - linux
+  input_arguments:
+    account_name:
+      description: Name of the fake account line added to /etc/passwd
+      type: string
+      default: atomic_art_t1003
+    account_uid:
+      description: UID of the fake account (must be unused)
+      type: integer
+      default: 1999
+  dependency_executor_name: sh
+  dependencies:
+  - description: |
+      The fake account must not exist yet
+    prereq_command: |
+      ! grep -q "^#{account_name}:" /etc/passwd
+    get_prereq_command: |
+      echo "Remove the existing #{account_name} entry from /etc/passwd or choose another account_name"
+  executor:
+    name: sh
+    elevation_required: true
+    command: |
+      echo "#{account_name}:x:#{account_uid}:65534::/nonexistent:/usr/sbin/nologin" | sudo tee -a /etc/passwd
+    cleanup_command: |
+      sudo sed -i "/^#{account_name}:x:#{account_uid}:/d" /etc/passwd
