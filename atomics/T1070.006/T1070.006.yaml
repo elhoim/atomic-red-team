@@ -283,3 +283,30 @@ atomic_tests:
       }
     name: powershell
     elevation_required: true
+- name: Timestomp an Executable in a Sensitive Folder (Creation Time Change)
+  auto_generated_guid: f36191d2-ae1f-4885-87f9-b7c446943f91
+  description: |
+    Changes the creation time of an executable that sits in a folder that attackers use for staging and persistence
+    (`C:\Users\Public` by default; `C:\ProgramData`, System32 and Startup are also covered by the detection). Only a change of the
+    creation time is reported by Sysmon event 2, and the tests of this technique that exist in the atomic set work on text files in
+    a different folder. The test copies the harmless `whoami.exe`, sets its creation time to January 1st 2001 and deletes it in cleanup.
+    Sigma rule: Potential Timestomping Of Executable File In Sensitive Folder (26789bd8-26b3-4caa-912d-291e81a08587).
+    References: https://www.inversecos.com/2022/04/defence-evasion-technique-timestomping.html and https://www.ired.team/offensive-security/defense-evasion/t1099-timestomping
+  supported_platforms:
+  - windows
+  input_arguments:
+    target_file:
+      description: Executable whose creation time is changed.
+      type: path
+      default: C:\Users\Public\atomic_timestomp.exe
+    new_creation_time:
+      description: Creation time written to the file.
+      type: string
+      default: 01/01/2001 00:00:00
+  executor:
+    command: |
+      Copy-Item -Path "$env:SystemRoot\System32\whoami.exe" -Destination "#{target_file}" -Force
+      (Get-Item "#{target_file}").CreationTime = [datetime]"#{new_creation_time}"
+    cleanup_command: |
+      Remove-Item -Path "#{target_file}" -Force -ErrorAction Ignore
+    name: powershell
