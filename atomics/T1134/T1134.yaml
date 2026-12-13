@@ -1,0 +1,31 @@
+attack_technique: T1134
+display_name: "Access Token Manipulation"
+atomic_tests:
+- name: SeIncreaseBasePriorityPrivilege Use by a Non-system Account
+  auto_generated_guid: c86a42cb-c5ef-44f9-baa7-9b7d0301e0f3
+  description: |
+    Raising the priority class of a process to `RealTime` requires the `SeIncreaseBasePriorityPrivilege` privilege. When the "Sensitive Privilege Use" audit
+    subcategory is enabled, the use of the privilege by an account that is not SYSTEM, LOCAL SERVICE or NETWORK SERVICE is logged as event 4674.
+    The test saves the audit policy, enables success auditing for "Sensitive Privilege Use", starts a short-lived `cmd.exe` process and sets its priority class to `RealTime`.
+    The process ends by itself. The cleanup command restores the saved audit policy.
+    The test must run from an elevated administrator account, which holds the privilege.
+    Exercises the Sigma rule "Potential SeIncreaseBasePriorityPrivilege Abuse By Non-System Account" (8387092b-32ef-4108-ab3e-8d3fe0dc2716).
+  supported_platforms:
+  - windows
+  input_arguments:
+    audit_backup:
+      description: File that holds the saved audit policy.
+      type: path
+      default: $env:TEMP\atomic_audit_backup.csv
+  executor:
+    command: |
+      auditpol.exe /backup /file:"#{audit_backup}"
+      auditpol.exe /set /subcategory:"Sensitive Privilege Use" /success:enable
+      $p = Start-Process -FilePath "$env:SystemRoot\System32\cmd.exe" -ArgumentList '/c ping -n 6 127.0.0.1 >nul' -PassThru -WindowStyle Hidden
+      $p.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::RealTime
+      Start-Sleep -Seconds 1
+      Stop-Process -Id $p.Id -Force -ErrorAction Ignore
+    cleanup_command: |
+      if (Test-Path "#{audit_backup}") { auditpol.exe /restore /file:"#{audit_backup}"; Remove-Item -Path "#{audit_backup}" -Force -ErrorAction Ignore }
+    name: powershell
+    elevation_required: true
