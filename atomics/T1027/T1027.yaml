@@ -264,3 +264,51 @@ atomic_tests:
       taskkill /f /im CalculatorApp.exe >nul 2>nul
     name: powershell
 
+- name: Invoke-Obfuscation Obfuscated IEX Invocation Built From Environment Characters
+  auto_generated_guid: 8c086126-face-4990-81d8-09c99e7ca72c
+  description: |
+    Builds the name of the `Invoke-Expression` alias (`iex`) at run time from characters of built-in PowerShell variables, the
+    way Invoke-Obfuscation's string-command encoder hides the call: `$PSHome[4]+$PSHome[30]+'x'`, `$ShellId[1]+$ShellId[13]+'x'`,
+    `$env:Public[13]+$env:Public[5]+'x'`, `$env:ComSpec[4,15,25]-Join''` and `$VerbosePreference.ToString()[1,3]+'x'-Join''`.
+    Each form is used to run a harmless `Write-Output` command. The character positions are specific to the default Windows
+    PowerShell 5.1 values (`C:\Windows\System32\WindowsPowerShell\v1.0` for `$PSHome`). The test needs PowerShell script block
+    logging (event 4104), and PowerShell module logging (event 4103) for the module log rule.
+    Sigma rules: Invoke-Obfuscation Obfuscated IEX Invocation - PowerShell (1b9dc62e-6e9e-42a3-8990-94d7a10007f7) and Invoke-Obfuscation Obfuscated IEX Invocation - PowerShell Module (2f211361-7dce-442d-b78a-c04039677378).
+    References: https://github.com/danielbohannon/Invoke-Obfuscation/blob/f20e7f843edd0a3a7716736e9eddfa423395dd26/Out-ObfuscatedStringCommand.ps1#L873-L888 and https://www.danielbohannon.com/blog-1/2017/12/2/the-invoke-obfuscation-usage-guide
+  supported_platforms:
+  - windows
+  input_arguments:
+    command_to_run:
+      description: Harmless command that the obfuscated IEX runs.
+      type: string
+      default: Write-Output "Atomic Red Team obfuscated IEX"
+  executor:
+    command: |
+      & ($PSHome[4]+$PSHome[30]+'x') '#{command_to_run}'
+      & ($ShellId[1]+$ShellId[13]+'x') '#{command_to_run}'
+      & ($env:Public[13]+$env:Public[5]+'x') '#{command_to_run}'
+      & ($env:ComSpec[4,15,25]-Join'') '#{command_to_run}'
+      & ($VerbosePreference.ToString()[1,3]+'x'-Join'') '#{command_to_run}'
+    name: powershell
+- name: Invoke-Obfuscation Obfuscated IEX Invocation in a Service Image Path
+  auto_generated_guid: 4a6b0917-54a8-4775-9327-3959ae7043f5
+  description: |
+    Creates a Windows service whose image path runs PowerShell with an Invoke-Obfuscation style obfuscated `iex` call
+    (`$PSHome[4]+$PSHome[30]+'x'`). Creating the service logs a System event 7045 and, with the audit subcategory
+    "Security System Extension" enabled, a Security event 4697. The service is never started and is deleted in cleanup.
+    Sigma rules: Invoke-Obfuscation Obfuscated IEX Invocation - System (51aa9387-1c53-4153-91cc-d73c59ae1ca9) and Invoke-Obfuscation Obfuscated IEX Invocation - Security (fd0f5778-d3cb-4c9a-9695-66759d04702a).
+    References: https://github.com/danielbohannon/Invoke-Obfuscation/blob/f20e7f843edd0a3a7716736e9eddfa423395dd26/Out-ObfuscatedStringCommand.ps1#L873-L888 and https://www.danielbohannon.com/blog-1/2017/12/2/the-invoke-obfuscation-usage-guide
+  supported_platforms:
+  - windows
+  input_arguments:
+    service_name:
+      description: Name of the service that is created.
+      type: string
+      default: AtomicObfuscatedIex
+  executor:
+    command: |
+      sc.exe create "#{service_name}" binPath= "cmd.exe /c powershell.exe -NoProfile -Command & ($PSHome[4]+$PSHome[30]+'x') 'Write-Output atomic'" start= demand
+    cleanup_command: |
+      sc.exe delete "#{service_name}" >nul 2>&1
+    name: command_prompt
+    elevation_required: true
