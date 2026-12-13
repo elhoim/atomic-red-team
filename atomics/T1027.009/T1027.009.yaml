@@ -294,3 +294,29 @@ atomic_tests:
         Write-Host "Hex-encoded simulated shellcode string embedded in #{text_path}"
       cleanup_command: |
         Remove-Item "#{text_path}" -Force -ErrorAction SilentlyContinue
+  - name: Binary File Concatenation Via Cmd.EXE (copy /b and type)
+    auto_generated_guid: a2b7d7ba-c4ff-4a3d-8025-d735bc1e750b
+    description: |
+      Concatenates files with `cmd.exe`, which is how payloads are glued to or split from carrier files: `copy /b a.bin + b.bin c.bin`
+      joins two binary files, and `type payload >> carrier.jpg` appends a payload to an image. The test builds the command lines
+      from harmless text files, so no executable content is created. Cleanup deletes the files.
+      Sigma rule: Binary File Concatenation Via Cmd.EXE (495c6dcf-712e-4182-907d-10410a8abf72).
+      References: https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/copy and https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/type
+    supported_platforms:
+    - windows
+    input_arguments:
+      work_dir:
+        description: Folder that receives the files.
+        type: path
+        default: $env:TEMP\atomic_concat
+    executor:
+      command: |
+        New-Item -ItemType Directory -Path "#{work_dir}" -Force | Out-Null
+        Set-Content -Path "#{work_dir}\atomic_a.bin" -Value "atomic part one"
+        Set-Content -Path "#{work_dir}\atomic_b.bin" -Value "atomic part two"
+        cmd.exe /c copy /b "#{work_dir}\atomic_a.bin" + "#{work_dir}\atomic_b.bin" "#{work_dir}\atomic_c.bin"
+        Set-Content -Path "#{work_dir}\atomic_carrier.jpg" -Value "atomic carrier"
+        cmd.exe /c "type #{work_dir}\atomic_c.bin >> #{work_dir}\atomic_carrier.jpg"
+      cleanup_command: |
+        Remove-Item -Path "#{work_dir}" -Recurse -Force -ErrorAction Ignore
+      name: powershell
