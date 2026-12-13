@@ -67,3 +67,24 @@ atomic_tests:
     cleanup_command: |
       Remove-Item -Path #{output_file} -ErrorAction Ignore
     name: powershell
+- name: File Created in the Root of the Recycle Bin Folder
+  auto_generated_guid: 0583da43-80eb-487c-966c-d02e86afb3e0
+  description: |
+    Adversaries stage collected data in the `$RECYCLE.BIN` folder because users and tools rarely inspect it. Windows creates only `desktop.ini` and per-account SID
+    folders in the root of this folder, so any other file there is unexpected. The existing test of the technique that uses this folder only deletes files into it.
+    The test writes a text file in the root of the `$RECYCLE.BIN` folder of the system drive with `cmd.exe` and removes it in the cleanup command.
+    Exercises the Sigma rule "Potential Data Staging - File Created In Root Of Recycle Bin Folder" (8f1ae9d5-8c3f-4ca6-99d1-34ab93c13ee6).
+  supported_platforms:
+  - windows
+  input_arguments:
+    staged_file:
+      description: File created in the root of the Recycle Bin folder.
+      type: path
+      default: C:\$RECYCLE.BIN\AtomicTestStaged.txt
+  executor:
+    command: |
+      echo AtomicTest staged data > "#{staged_file}"
+    cleanup_command: |
+      del /f /q "#{staged_file}" >nul 2>&1
+    name: command_prompt
+    elevation_required: true
