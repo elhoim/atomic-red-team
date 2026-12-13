@@ -86,3 +86,213 @@ atomic_tests:
       sc.exe stop vboxdrv.sys
       sc.exe delete vboxdrv.sys
       Remove-Item -Recurse "#{driver_path}" -ErrorAction Ignore
+- name: Looney Tunables (CVE-2023-4911) Vulnerability Check With GLIBC_TUNABLES
+  auto_generated_guid: e9efd002-7fb7-4063-ac0d-de7937a7e479
+  description: |
+    Runs the public vulnerability check for the glibc dynamic loader buffer overflow known as "Looney Tunables" (CVE-2023-4911).
+    The check starts a setuid binary ("su --help") with an empty environment except for a malformed "GLIBC_TUNABLES" value
+    ("glibc.malloc.mxfast=glibc.malloc.mxfast=A") and a long padding variable. A vulnerable glibc crashes the binary (segmentation fault);
+    a patched glibc prints the usage message. The command does not attempt privilege escalation and is harmless on both.
+    Reference: https://www.qualys.com/2023/10/03/cve-2023-4911/looney-tunables-local-privilege-escalation-glibc-ld-so.txt
+  supported_platforms:
+  - linux
+  input_arguments:
+    setuid_binary:
+      description: Setuid binary used by the check
+      type: path
+      default: /usr/bin/su
+  dependency_executor_name: sh
+  dependencies:
+  - description: |
+      The setuid binary used by the check must exist (#{setuid_binary})
+    prereq_command: |
+      test -x #{setuid_binary}
+    get_prereq_command: |
+      echo "#{setuid_binary} not found, set the setuid_binary input argument to another setuid binary"; exit 1
+  executor:
+    name: sh
+    elevation_required: false
+    command: |
+      env -i "GLIBC_TUNABLES=glibc.malloc.mxfast=glibc.malloc.mxfast=A" "Z=$(printf '%08192x' 1)" #{setuid_binary} --help
+      echo "exit code: $? (139 means the glibc is vulnerable to CVE-2023-4911)"
+    cleanup_command: |
+      echo "Nothing to clean up"
+- name: Credential Roaming msPKIAccountCredentials Attribute Added on a User Account
+  auto_generated_guid: 46c4f499-55f1-475f-953e-41a470569164
+  description: |
+    Emulates the credential roaming abuse (CVE-2022-30170 style) in which a user with write access to a victim account adds a value to its
+    `msPKIAccountCredentials` attribute. The test creates a disabled throwaway user in `CN=Users`, adds a DN-Binary value to `msPKIAccountCredentials`
+    (the value points back to the user object and holds four dummy bytes) and removes the user in the cleanup.
+    Requires a Domain Admin on a domain controller, "Audit Directory Service Changes" and a SACL on the user container (both are set by the prerequisites).
+    Sigma rule exercised: Potential Credential Roaming Abuse - msPKIAccountCredentials Attribute Modified (win_security_credential_roaming_mspki_account_credentials_modified).
+    References: https://cloud.google.com/blog/topics/threat-intelligence/apt29-windows-credential-roaming and https://github.com/elastic/detection-rules/blob/f4ef34b1c996da53880053dd497ca546c1b0bbfa/rules/windows/privilege_escalation_credroaming_ldap.toml
+  supported_platforms:
+  - windows
+  input_arguments:
+    user_name:
+      description: "Name of the throwaway user created for the test"
+      type: string
+      default: "atomic-credroam"
+  dependency_executor_name: powershell
+  dependencies:
+  - description: |
+      PowerShell module ActiveDirectory and an Active Directory domain reachable from this host (run on a domain controller as a Domain Admin)
+    prereq_command: |
+      Try {
+        Import-Module ActiveDirectory -ErrorAction Stop | Out-Null
+        Get-ADDomain -ErrorAction Stop | Out-Null
+        exit 0
+      } Catch {
+        exit 1
+      }
+    get_prereq_command: |
+      if ((Get-CimInstance -ClassName Win32_OperatingSystem).ProductType -eq 1) {
+        Add-WindowsCapability -Name (Get-WindowsCapability -Name RSAT.ActiveDirectory.DS* -Online).Name -Online
+      } else {
+        Install-WindowsFeature RSAT-AD-PowerShell
+      }
+      Write-Host "An Active Directory domain and Domain Admin rights are also required, this cannot be installed automatically."
+  - description: |
+      The advanced audit policy subcategory "Directory Service Changes" must audit successful events
+    prereq_command: |
+      if ((auditpol /get /subcategory:"Directory Service Changes") -match "Success") { exit 0 } else { exit 1 }
+    get_prereq_command: |
+      auditpol /set /subcategory:"Directory Service Changes" /success:enable
+  - description: |
+      An auditing SACL (Everyone, Success, WriteProperty, this object and all descendants) must exist on the CN=Users container of the domain (the test user is created there and inherits the rule), so that the Directory Service Changes or Access events are generated
+    prereq_command: |
+      Import-Module ActiveDirectory
+      $domainDn = (Get-ADDomain).DistinguishedName
+      $cfgDn = (Get-ADRootDSE).configurationNamingContext
+      $dn = "CN=Users,$domainDn"
+      $acl = Get-Acl -Path "AD:\$dn" -Audit
+      $found = $acl.GetAuditRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq "S-1-1-0" -and (([int]$_.ActiveDirectoryRights -band 32) -eq 32) -and ($_.AuditFlags -match "Success") }
+      if ($found) { exit 0 } else { exit 1 }
+    get_prereq_command: |
+      Import-Module ActiveDirectory
+      $domainDn = (Get-ADDomain).DistinguishedName
+      $cfgDn = (Get-ADRootDSE).configurationNamingContext
+      $dn = "CN=Users,$domainDn"
+      $acl = Get-Acl -Path "AD:\$dn" -Audit
+      $rule = New-Object System.DirectoryServices.ActiveDirectoryAuditRule([System.Security.Principal.SecurityIdentifier]"S-1-1-0", [System.DirectoryServices.ActiveDirectoryRights]"WriteProperty", [System.Security.AccessControl.AuditFlags]"Success", [System.DirectoryServices.ActiveDirectorySecurityInheritance]"All")
+      $acl.AddAuditRule($rule)
+      Set-Acl -Path "AD:\$dn" -AclObject $acl
+  executor:
+    command: |
+      Import-Module ActiveDirectory
+      $domainDn = (Get-ADDomain).DistinguishedName
+      $name = "#{user_name}"
+      $pw = ConvertTo-SecureString ([guid]::NewGuid().ToString() + "aA1!") -AsPlainText -Force
+      New-ADUser -Name $name -SamAccountName $name -AccountPassword $pw -Enabled $false -Path "CN=Users,$domainDn"
+      $userDn = (Get-ADUser -Identity $name).DistinguishedName
+      Set-ADUser -Identity $name -Add @{msPKIAccountCredentials = "B:8:01020304:$userDn"}
+    cleanup_command: |
+      Import-Module ActiveDirectory
+      Remove-ADUser -Identity "#{user_name}" -Confirm:$false -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
+- name: Computer Account DnsHostName Changed by a User Account
+  auto_generated_guid: b75749ba-13c9-4625-ad66-71d3512b313b
+  description: |
+    Emulates the dNSHostName spoofing step of CVE-2022-26923 (Certifried): a domain user with write access to a computer account changes its `dNSHostName`.
+    The test creates a throwaway computer account, sets its DnsHostName to a non-existing name in the domain DNS zone as the logged-on Domain Admin (not SYSTEM, not the computer itself)
+    and removes the computer account in the cleanup. The DnsHostName value does not collide with any existing machine, so no domain controller name is spoofed.
+    Requires "Audit Computer Account Management" (event 4742), set by the prerequisites.
+    Sigma rule exercised: Potential Computer Account DnsHostName Spoofing By User Account (win_security_computer_account_dnshostname_changed_by_user).
+    References: https://www.thehacker.recipes/ad/movement/adcs/certifried and https://github.com/elastic/detection-rules/blob/f4ef34b1c996da53880053dd497ca546c1b0bbfa/rules/windows/privilege_escalation_suspicious_dnshostname_update.toml
+  supported_platforms:
+  - windows
+  input_arguments:
+    computer_name:
+      description: "Name of the throwaway computer account"
+      type: string
+      default: "ARTSPOOF01"
+    dns_label:
+      description: "Host label of the new DnsHostName, the domain DNS root is appended"
+      type: string
+      default: "art-spoof"
+  dependency_executor_name: powershell
+  dependencies:
+  - description: |
+      PowerShell module ActiveDirectory and an Active Directory domain reachable from this host (run on a domain controller as a Domain Admin)
+    prereq_command: |
+      Try {
+        Import-Module ActiveDirectory -ErrorAction Stop | Out-Null
+        Get-ADDomain -ErrorAction Stop | Out-Null
+        exit 0
+      } Catch {
+        exit 1
+      }
+    get_prereq_command: |
+      if ((Get-CimInstance -ClassName Win32_OperatingSystem).ProductType -eq 1) {
+        Add-WindowsCapability -Name (Get-WindowsCapability -Name RSAT.ActiveDirectory.DS* -Online).Name -Online
+      } else {
+        Install-WindowsFeature RSAT-AD-PowerShell
+      }
+      Write-Host "An Active Directory domain and Domain Admin rights are also required, this cannot be installed automatically."
+  - description: |
+      The advanced audit policy subcategory "Computer Account Management" must audit successful events
+    prereq_command: |
+      if ((auditpol /get /subcategory:"Computer Account Management") -match "Success") { exit 0 } else { exit 1 }
+    get_prereq_command: |
+      auditpol /set /subcategory:"Computer Account Management" /success:enable
+  executor:
+    command: |
+      Import-Module ActiveDirectory
+      $domain = Get-ADDomain
+      New-ADComputer -Name "#{computer_name}" -SamAccountName '#{computer_name}$' -Path "CN=Computers,$($domain.DistinguishedName)"
+      Set-ADComputer -Identity "#{computer_name}" -DnsHostName ("#{dns_label}." + $domain.DNSRoot)
+    cleanup_command: |
+      Import-Module ActiveDirectory
+      Remove-ADComputer -Identity "#{computer_name}" -Confirm:$false -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
+- name: Print Spooler SPL File Written by an Uncommon Process
+  auto_generated_guid: 52877c96-9202-49a7-b506-c91643bd1119
+  description: |
+    Emulates the file write used by PrintDemon style Print Spooler privilege escalations (CVE-2020-1048, CVE-2020-1337), where a process other than the spooler writes
+    a `.SPL` spool file into `C:\Windows\System32\spool\PRINTERS`. The test writes a text file named `99999.SPL` from PowerShell. The file is not a valid spool job and is deleted in cleanup.
+    Exercises the Sigma rule "Potential Print Spooler Exploitation - SPL File Created By Uncommon Process" (id 2efaa747-3c04-43e8-9746-feafbb41752a).
+    References: https://windows-internals.com/printdemon-cve-2020-1048/ and https://www.safebreach.com/blog/how-we-bypassed-cve-2020-1048-patch-and-got-cve-2020-1337/
+  supported_platforms:
+  - windows
+  input_arguments:
+    spl_path:
+      description: Path of the spool file written by the test.
+      type: path
+      default: C:\Windows\System32\spool\PRINTERS\99999.SPL
+  executor:
+    command: |
+      Set-Content -Path "#{spl_path}" -Value "Atomic Red Team test file, not a spool job"
+    cleanup_command: |
+      Remove-Item "#{spl_path}" -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: true
+- name: MPDW-constraints.js Written in a DriverStore FileRepository Tree (GooseEgg CVE-2022-38028)
+  auto_generated_guid: dec09b48-61a9-4ada-b0ce-5903f88c9412
+  description: |
+    Emulates the file write of the GooseEgg tool used by APT28 to exploit CVE-2022-38028: the tool copies the Print Spooler driver store files to a new directory tree
+    and overwrites `MPDW-constraints.js` in a path that ends in `\Windows\System32\DriverStore\FileRepository\<package>\`.
+    The test writes an `MPDW-constraints.js` file with harmless content into a copied-tree path under `C:\ProgramData`, and nothing in the real DriverStore is modified.
+    Cleanup removes the tree.
+    Exercises the Sigma rule "Suspicious Modification Of Print To PDF MPDW-constraints.js - CVE-2022-38028 Exploitation" (id d9ff1582-dc4e-4ef9-b9a9-7d8ee5d1d9ab).
+    References: https://www.microsoft.com/en-us/security/blog/2024/04/22/analyzing-forest-blizzards-custom-post-compromise-tool-for-exploiting-cve-2022-38028-to-obtain-credentials/ and https://github.com/elastic/detection-rules/blob/f4ef34b1c996da53880053dd497ca546c1b0bbfa/rules/windows/privilege_escalation_exploit_cve_202238028.toml
+  supported_platforms:
+  - windows
+  input_arguments:
+    tree_root:
+      description: Root directory of the copied tree, the path below it mirrors the real driver store location.
+      type: path
+      default: C:\ProgramData\AtomicGooseEgg
+    package_dir:
+      description: Name of the driver package directory under FileRepository.
+      type: string
+      default: prnms009.inf_amd64_atomic
+  executor:
+    command: |
+      $dir = "#{tree_root}\Windows\System32\DriverStore\FileRepository\#{package_dir}"
+      New-Item -ItemType Directory -Force -Path $dir | Out-Null
+      Set-Content -Path "$dir\MPDW-constraints.js" -Value "// Atomic Red Team test file"
+    cleanup_command: |
+      Remove-Item -Recurse -Force "#{tree_root}" -ErrorAction Ignore
+    name: powershell
