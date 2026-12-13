@@ -336,14 +336,14 @@ atomic_tests:
   dependency_executor_name: powershell
   dependencies:
   - description: |
-      The Microsoft Defender engine binary must be present in the platform folder.
+      The Microsoft Defender engine binary must be present in the platform folder or in the Windows Defender program folder.
     prereq_command: |
-      if (Get-ChildItem "$env:ProgramData\Microsoft\Windows Defender\Platform\*\MsMpEng.exe" -ErrorAction Ignore) { exit 0 } else { exit 1 }
+      if (Get-ChildItem "$env:ProgramData\Microsoft\Windows Defender\Platform\*\MsMpEng.exe", "$env:ProgramFiles\Windows Defender\MsMpEng.exe" -ErrorAction Ignore) { exit 0 } else { exit 1 }
     get_prereq_command: |
       Write-Host "Microsoft Defender is not installed in the default location, this test cannot run on this host."
   executor:
     command: |
-      $src = (Get-ChildItem "$env:ProgramData\Microsoft\Windows Defender\Platform\*\MsMpEng.exe" | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
+      $src = (Get-ChildItem "$env:ProgramData\Microsoft\Windows Defender\Platform\*\MsMpEng.exe", "$env:ProgramFiles\Windows Defender\MsMpEng.exe" -ErrorAction Ignore | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
       foreach ($dest in "#{path_copy}", "#{renamed_copy}") {
         New-Item -ItemType Directory -Force -Path (Split-Path $dest -Parent) | Out-Null
         Copy-Item $src $dest -Force
