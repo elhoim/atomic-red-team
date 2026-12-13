@@ -1,0 +1,40 @@
+attack_technique: T1102
+display_name: "Web Service"
+atomic_tests:
+- name: DNS Query to an LLM API Domain From PowerShell
+  auto_generated_guid: 47b30826-a8d8-49fe-83a8-cf21446dacc0
+  description: |
+    Resolves the host name of a public LLM API (`api.openai.com`) with `Resolve-DnsName` from `powershell.exe`.
+    Malware that uses a hosted LLM as a web service (to generate commands or to relay C2 traffic) resolves these names
+    from a script host or a LOLBin instead of a browser or a known application. Only the lookup is made, no API request is sent.
+    The lookup does not need internet access: Sysmon logs the DNS query (event 22) whether or not it is answered.
+    Exercises the Sigma rule "Potential LLM API Usage By Script Host, LOLBin Or Process From Suspicious Location" (elhoim/sigma#193).
+  supported_platforms:
+  - windows
+  input_arguments:
+    llm_domain:
+      description: Host name of an LLM API.
+      type: string
+      default: api.openai.com
+  executor:
+    command: |
+      Resolve-DnsName -Name "#{llm_domain}" -Type A -DnsOnly -ErrorAction SilentlyContinue | Out-Null
+    name: powershell
+- name: Google Drive Direct Download URL on a curl Command Line
+  auto_generated_guid: c586c05d-2679-414c-9014-e64e302a07fc
+  description: |
+    Runs `curl.exe` with a Google Drive direct download URL (`drive.google.com/uc?export=download`), the way droppers
+    fetch a payload hosted on Google Drive. The host name is forced to the loopback address with `--resolve`, so no DNS
+    query or traffic leaves the machine; the connection fails at once and no file is written.
+    Exercises the Sigma rule "Potential Payload Download From Google Drive Direct Download URL" (elhoim/sigma#178).
+  supported_platforms:
+  - windows
+  input_arguments:
+    file_id:
+      description: Google Drive file ID placed in the URL (a dummy value).
+      type: string
+      default: AtomicRedTeamDummyFileId
+  executor:
+    command: |
+      curl.exe --resolve drive.google.com:443:127.0.0.1 --connect-timeout 2 -s "https://drive.google.com/uc?export=download&id=#{file_id}" -o NUL
+    name: command_prompt
