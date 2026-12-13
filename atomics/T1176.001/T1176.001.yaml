@@ -25,6 +25,7 @@ atomic_tests:
       reg.exe add "HKLM\SOFTWARE\Policies\#{policy_key}\ExtensionInstallForcelist" /v 99 /t REG_SZ /d "#{extension_entry}" /f
     cleanup_command: |
       reg.exe delete "HKLM\SOFTWARE\Policies\#{policy_key}\ExtensionInstallForcelist" /v 99 /f >nul 2>&1
+      powershell.exe -NoProfile -Command "$k = 'HKLM:\SOFTWARE\Policies\#{policy_key}\ExtensionInstallForcelist'; foreach ($i in 1..3) { if ((Test-Path $k) -and -not (Get-Item $k).GetValueNames() -and -not (Get-Item $k).SubKeyCount) { Remove-Item $k; $k = Split-Path $k } }"
     name: command_prompt
     elevation_required: true
 - name: Browser Extension Package Created by a Non-browser Process
