@@ -144,3 +144,35 @@ atomic_tests:
         # The value was already 1, do nothing
         Write-Host "The value $registryValue already existed in $registryKey."
       }
+- name: Normal.dotm Written by a Non-Office Process
+  auto_generated_guid: f9da4e19-6101-5294-8afe-2b593cce7543
+  description: |
+    Adversaries replace or modify the Word global template `Normal.dotm` (loaded each time Word starts) to run macros, and they usually do it from a script or an implant, not from Word.
+    The test writes the file `%APPDATA%\Microsoft\Templates\Normal.dotm` with PowerShell (a plain text placeholder, not a document, and no macro). A pre-existing template is saved first and restored by cleanup; Office does not need to be installed.
+    Exercises the Sigma rule "Potential Persistence Via Word Normal Template Written By Uncommon Process".
+    References: https://www.hexacorn.com/blog/2017/04/19/beyond-good-ol-run-key-part-62/ and https://github.com/redcanaryco/atomic-red-team/blob/3c62c9701d1009b991ad0224606c762fa02ba513/atomics/T1137.001/T1137.001.md
+  supported_platforms:
+  - windows
+  input_arguments:
+    template_path:
+      description: Path of the global Word template.
+      type: path
+      default: $env:APPDATA\Microsoft\Templates\Normal.dotm
+    backup_path:
+      description: Where a pre-existing template is saved during the test.
+      type: path
+      default: $env:TEMP\Normal.dotm.atomic.bak
+  executor:
+    command: |
+      New-Item -Path (Split-Path "#{template_path}") -ItemType Directory -Force | Out-Null
+      if (Test-Path "#{template_path}") { Copy-Item -Path "#{template_path}" -Destination "#{backup_path}" -Force }
+      Set-Content -Path "#{template_path}" -Value "atomic placeholder, not a template"
+    cleanup_command: |
+      if (Test-Path "#{backup_path}") {
+        Move-Item -Path "#{backup_path}" -Destination "#{template_path}" -Force
+      } else {
+        Remove-Item -Path "#{template_path}" -Force -ErrorAction Ignore
+      }
+      $dir = Split-Path "#{template_path}"
+      if ((Test-Path $dir) -and -not (Get-ChildItem -Path $dir -Force -ErrorAction Ignore)) { Remove-Item -Path $dir -Force -ErrorAction Ignore }
+    name: powershell
