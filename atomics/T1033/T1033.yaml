@@ -144,3 +144,68 @@ atomic_tests:
     elevation_required: false
     command: |
       whoami #{whoami_args}
+- name: PowerShell Discovery Through netapi32 Win32 API Functions
+  auto_generated_guid: a2a9f877-7683-4dd0-848d-b74e2b2a847e
+  description: |
+    Declares `NetSessionEnum` and `NetShareEnum` from `netapi32.dll` in a compiled type and calls them against the
+    local computer, the technique used by PowerView to enumerate sessions and shares. The calls only read local
+    information. Script block logging records the function names.
+    Sigma rule: Potential Discovery Via Win32 Network And Session APIs In PowerShell Script.
+    References: https://learn.microsoft.com/en-us/windows/win32/api/lmshare/nf-lmshare-netsessionenum and https://github.com/PowerShellMafia/PowerSploit/blob/d943001a7defb5e0d1657085a77a0e78609be58f/Recon/PowerView.ps1
+  supported_platforms:
+  - windows
+  input_arguments:
+    computer_name:
+      description: 'Computer that is queried.'
+      type: string
+      default: 'localhost'
+  executor:
+    command: |
+      if (-not ('AtomicNetApi' -as [type])) {
+        Add-Type -TypeDefinition @'
+      using System;
+      using System.Runtime.InteropServices;
+      public class AtomicNetApi {
+        [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
+        public static extern int NetSessionEnum(string servername, string UncClientName, string username, int level, out IntPtr bufptr, int prefmaxlen, out int entriesread, out int totalentries, ref int resume_handle);
+        [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
+        public static extern int NetShareEnum(string servername, int level, out IntPtr bufptr, int prefmaxlen, out int entriesread, out int totalentries, ref int resume_handle);
+        [DllImport("netapi32.dll")]
+        public static extern int NetApiBufferFree(IntPtr Buffer);
+      }
+      '@
+      }
+      $buf = [IntPtr]::Zero; $read = 0; $total = 0; $resume = 0
+      $rc = [AtomicNetApi]::NetShareEnum('#{computer_name}', 1, [ref]$buf, -1, [ref]$read, [ref]$total, [ref]$resume)
+      Write-Host "NetShareEnum returned $rc, $read entries"
+      if ($buf -ne [IntPtr]::Zero) { [void][AtomicNetApi]::NetApiBufferFree($buf) }
+      $buf = [IntPtr]::Zero; $read = 0; $total = 0; $resume = 0
+      $rc = [AtomicNetApi]::NetSessionEnum('#{computer_name}', $null, $null, 10, [ref]$buf, -1, [ref]$read, [ref]$total, [ref]$resume)
+      Write-Host "NetSessionEnum returned $rc, $read entries"
+      if ($buf -ne [IntPtr]::Zero) { [void][AtomicNetApi]::NetApiBufferFree($buf) }
+    name: powershell
+    elevation_required: false
+- name: net1.exe Executed As SYSTEM Through A Scheduled Task
+  auto_generated_guid: 4811b6d2-14f3-4f88-8262-6d377c77de49
+  description: |
+    Creates a scheduled task that runs as SYSTEM and starts `cmd.exe /c net1 localgroup administrators`, then runs it. This
+    gives a `net1.exe` process with the SYSTEM integrity level and a parent other than `net.exe`, without PsExec.
+    The command only lists a local group. Cleanup deletes the task.
+    Sigma rule: Potential Account Discovery As SYSTEM - Net1.EXE Executed With System Integrity.
+    Reference: https://github.com/elastic/detection-rules/blob/f4ef34b1c996da53880053dd497ca546c1b0bbfa/rules/windows/discovery_command_system_account.toml
+  supported_platforms:
+  - windows
+  input_arguments:
+    task_name:
+      description: 'Name of the scheduled task.'
+      type: string
+      default: 'AtomicRedTeamNet1'
+  executor:
+    command: |
+      schtasks.exe /create /tn "#{task_name}" /tr "cmd.exe /c net1 localgroup administrators" /sc once /st 23:59 /ru SYSTEM /f
+      schtasks.exe /run /tn "#{task_name}"
+      Start-Sleep -Seconds 5
+    cleanup_command: |
+      schtasks.exe /delete /tn "#{task_name}" /f 2>$null
+    name: powershell
+    elevation_required: true
