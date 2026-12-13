@@ -180,3 +180,39 @@ atomic_tests:
       sudo -u docker_user sh -c "sudo docker run -v /:/mnt --rm --name t1611_privesc -it alpine chroot /mnt id"
     cleanup_command: |
       USERNAME="#{username}"; SUDOERS_FILE="/etc/sudoers.d/$USERNAME"; id "$USERNAME" &>/dev/null && userdel -r "$USERNAME" && echo -e "$USERNAME is deleted."; [[ -f "$SUDOERS_FILE" ]] && rm -f "$SUDOERS_FILE"; echo "Cleanup complete."
+- name: Container Escape Tool Stand-Ins And Docker Socket API Call
+  auto_generated_guid: cb6ab8f4-e314-4461-b9a3-1ec137e955ec
+  description: |
+    Emulates the command lines of container escape tooling without escaping anything:
+    - a copy of /bin/true named cdk run as `cdk auto-escape` (the CDK container penetration toolkit),
+    - an empty script named deepce.sh (the Docker Enumeration, Escalation of Privileges and Container Escapes script) run with sh,
+    - `curl --unix-socket .../docker.sock -X POST http://localhost/containers/create -d {}` against a socket path that does not exist, so curl fails to connect
+      and no container is created (the real Docker socket is never touched).
+    Exercises the Sigma rule "Suspicious Container Escape Enumeration Tool Or Container Runtime Socket Abuse" (proc_creation_lnx_hktl_container_escape_tools.yml).
+  supported_platforms:
+  - linux
+  input_arguments:
+    stub_dir:
+      description: Directory that receives the stand-ins
+      type: path
+      default: /tmp/atomic-red-team-escape
+  dependency_executor_name: sh
+  dependencies:
+  - description: |
+      curl must be installed
+    prereq_command: |
+      command -v curl >/dev/null
+    get_prereq_command: |
+      (apt-get install -y curl || dnf install -y curl || yum install -y curl || zypper --non-interactive install curl || apk add curl) 2>/dev/null
+  executor:
+    name: sh
+    elevation_required: false
+    command: |
+      mkdir -m 700 "#{stub_dir}" || exit 1
+      cp -L /bin/true "#{stub_dir}/cdk"
+      "#{stub_dir}/cdk" auto-escape
+      printf '#!/bin/sh\n# Atomic Red Team stand-in for deepce.sh\nexit 0\n' > "#{stub_dir}/deepce.sh"
+      sh "#{stub_dir}/deepce.sh"
+      curl -s --max-time 3 --unix-socket "#{stub_dir}/docker.sock" -X POST http://localhost/containers/create -d '{}' || true
+    cleanup_command: |
+      if [ -d "#{stub_dir}" ] && [ ! -L "#{stub_dir}" ] && [ -O "#{stub_dir}" ]; then rm -rf "#{stub_dir}"; fi
