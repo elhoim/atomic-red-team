@@ -464,3 +464,29 @@ atomic_tests:
       find #{search_path} -name "#{filename}" -type f 2>/dev/null | while read -r file; do echo "=== $file ===" >> #{output_file}; cat "$file" >> #{output_file}; done
     cleanup_command: |
       rm -f #{output_file}
+- name: SharpADWS Execution - Renamed Binary and Characteristic Command Lines
+  auto_generated_guid: 116630ea-2a83-40d2-8ca9-01bda683c0a0
+  description: |
+    SharpADWS is a tool that queries and modifies Active Directory through the Active Directory Web Services port instead of
+    LDAP. The test does not need the tool or a domain. It copies the harmless `whoami.exe` as `SharpADWS.exe` and runs it with
+    the tool's `DCSync -action list` arguments, then runs `cmd.exe` with the `Kerberoastable -action list` arguments and with
+    an `acl -dn ... -trustee ...` argument set, which covers the image name, the action and the method-and-option branches of
+    the detection. Cleanup deletes the copy.
+    Sigma rule: HackTool - SharpADWS Execution (d005e7d1-39a3-42d9-8654-526a5dcaee22).
+    References: https://github.com/wh0amitz/SharpADWS/blob/d6763348f5709ba7e404e980c14df8752bb85994/README.md and https://securelist.com/the-gentlemen-raas/120447/
+  supported_platforms:
+  - windows
+  input_arguments:
+    tool_path:
+      description: Path of the renamed binary.
+      type: path
+      default: $env:TEMP\SharpADWS.exe
+  executor:
+    command: |
+      Copy-Item -Path "$env:SystemRoot\System32\whoami.exe" -Destination "#{tool_path}" -Force
+      & "#{tool_path}" DCSync -action list
+      cmd.exe /c echo atomic Kerberoastable -action list
+      cmd.exe /c echo atomic acl -dn "CN=Atomic,DC=example,DC=invalid" -trustee atomic
+    cleanup_command: |
+      Remove-Item -Path "#{tool_path}" -Force -ErrorAction Ignore
+    name: powershell
