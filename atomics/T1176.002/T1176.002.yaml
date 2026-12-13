@@ -1,0 +1,30 @@
+attack_technique: T1176.002
+display_name: "Software Extensions: IDE Extensions"
+atomic_tests:
+- name: IDE Extension Install From a VSIX File in a Temp Folder
+  auto_generated_guid: 097d7465-f093-4220-9e58-41ea23ad3c1f
+  description: |
+    Copies `cmd.exe` to `code.exe` and runs it from PowerShell with the command line used to side-load an IDE extension from
+    a local package: `--install-extension <path>.vsix`, with the package in the user's temporary folder. Attackers
+    drop a malicious `.vsix` and install it from the command line to get code execution whenever the IDE starts.
+    The stub only echoes its arguments: Visual Studio Code is not needed, no extension is installed and no file is downloaded.
+    Exercises the Sigma rule "Potential IDE Extension Sideloading From VSIX In Staging Location Or Via Script Host" (elhoim/sigma#183).
+  supported_platforms:
+  - windows
+  input_arguments:
+    stub_folder:
+      description: Folder where the stub code.exe is created.
+      type: path
+      default: $env:TEMP\AtomicIdeExtension
+    vsix_path:
+      description: Path of the (non-existent) extension package passed to the install command.
+      type: path
+      default: $env:TEMP\atomic-red-team-extension.vsix
+  executor:
+    command: |
+      New-Item -ItemType Directory -Path "#{stub_folder}" -Force | Out-Null
+      Copy-Item "$env:windir\System32\cmd.exe" "#{stub_folder}\code.exe" -Force
+      Start-Process -FilePath "#{stub_folder}\code.exe" -ArgumentList '/c echo code --install-extension "#{vsix_path}"' -Wait -NoNewWindow
+    cleanup_command: |
+      Remove-Item "#{stub_folder}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
