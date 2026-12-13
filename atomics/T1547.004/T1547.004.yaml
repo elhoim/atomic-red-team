@@ -111,3 +111,35 @@ atomic_tests:
     cleanup_command: |
       Remove-ItemProperty -Path "HKLM:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon\" -Name "Userinit" -Force -ErrorAction Ignore
     name: powershell
+- name: Winlogon RunGrpConv Registry Value
+  auto_generated_guid: 06bc1417-375f-4318-a53d-39ab1535e609
+  description: |
+    Emulates persistence through the legacy `RunGrpConv` value under `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon`, used by the Bredolab downloader family.
+    The test sets `RunGrpConv` to a non-zero DWORD, then restores the previous value (or removes the value) in cleanup.
+    Exercises the Sigma rule "Winlogon RunGrpConv Registry Value Set" (id c658778a-e0d5-41bf-843d-b5ef5d24971d).
+    References: https://www.hexacorn.com/blog/2014/06/18/beyond-good-ol-run-key-part-13/ and https://www.microsoft.com/en-us/wdsi/threats/malware-encyclopedia-description?Name=TrojanDownloader:Win32/Bredolab.G
+  supported_platforms:
+  - windows
+  input_arguments:
+    run_grp_conv_value:
+      description: DWORD written to RunGrpConv, a value of 0 would be filtered by the rule.
+      type: integer
+      default: 1
+  executor:
+    command: |
+      $key = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
+      $state = "$env:TEMP\atomic_rungrpconv_state.txt"
+      $old = (Get-ItemProperty -Path $key -Name RunGrpConv -ErrorAction Ignore).RunGrpConv
+      "$old" | Set-Content $state
+      New-ItemProperty -Path $key -Name "RunGrpConv" -Value #{run_grp_conv_value} -PropertyType DWord -Force | Out-Null
+    cleanup_command: |
+      $key = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
+      $state = "$env:TEMP\atomic_rungrpconv_state.txt"
+      if (Test-Path $state) {
+        $old = (Get-Content $state -Raw).Trim()
+        if ($old -ne '') { Set-ItemProperty -Path $key -Name RunGrpConv -Value ([int]$old) }
+        else { Remove-ItemProperty -Path $key -Name RunGrpConv -Force -ErrorAction Ignore }
+        Remove-Item $state -Force -ErrorAction Ignore
+      }
+    name: powershell
+    elevation_required: true
