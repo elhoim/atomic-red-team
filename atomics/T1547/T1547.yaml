@@ -77,8 +77,8 @@ atomic_tests:
       default: C:\Windows\System32\cmd.exe
   executor:
     command: |
-      $made = @()
-      function Ensure-Key($p) { if (-not (Test-Path -LiteralPath $p)) { Ensure-Key (Split-Path $p -Parent); New-Item -Path $p | Out-Null; $script:made += $p } }
+      $made = New-Object System.Collections.ArrayList
+      function Ensure-Key($p) { if (-not (Test-Path -LiteralPath $p)) { Ensure-Key (Split-Path $p -Parent); New-Item -Path $p | Out-Null; [void]$made.Add($p) } }
       foreach ($base in 'HKLM:\SOFTWARE\Microsoft\Windows Embedded\Shell Launcher', 'HKLM:\SOFTWARE\Microsoft\ServerCore\Shell Launcher') {
         $key = "$base\#{sid_key_name}"
         Ensure-Key $key
@@ -111,8 +111,8 @@ atomic_tests:
       default: C:\Windows\System32\cmd.exe /c exit
   executor:
     command: |
-      $made = @()
-      function Ensure-Key($p) { if (-not (Test-Path -LiteralPath $p)) { Ensure-Key (Split-Path $p -Parent); New-Item -Path $p | Out-Null; $script:made += $p } }
+      $made = New-Object System.Collections.ArrayList
+      function Ensure-Key($p) { if (-not (Test-Path -LiteralPath $p)) { Ensure-Key (Split-Path $p -Parent); New-Item -Path $p | Out-Null; [void]$made.Add($p) } }
       $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\PostBootReminders\#{entry_name}"
       Ensure-Key $key
       New-ItemProperty -LiteralPath $key -Name "ShellExecute" -Value "#{command_value}" -PropertyType String -Force | Out-Null
@@ -143,8 +143,8 @@ atomic_tests:
       default: C:\Users\Public\atomic_addin.dll
   executor:
     command: |
-      $made = @()
-      function Ensure-Key($p) { if (-not (Test-Path -LiteralPath $p)) { Ensure-Key (Split-Path $p -Parent); New-Item -Path $p | Out-Null; $script:made += $p } }
+      $made = New-Object System.Collections.ArrayList
+      function Ensure-Key($p) { if (-not (Test-Path -LiteralPath $p)) { Ensure-Key (Split-Path $p -Parent); New-Item -Path $p | Out-Null; [void]$made.Add($p) } }
       $key = "HKCU:\Software\Microsoft\Terminal Server Client\Default\AddIns\#{addin_name}"
       Ensure-Key $key
       New-ItemProperty -LiteralPath $key -Name "Name" -Value "#{addin_dll}" -PropertyType String -Force | Out-Null
@@ -209,8 +209,8 @@ atomic_tests:
       default: C:\Users\Public\atomic_recognizer.dll
   executor:
     command: |
-      $made = @()
-      function Ensure-Key($p) { if (-not (Test-Path -LiteralPath $p)) { Ensure-Key (Split-Path $p -Parent); New-Item -Path $p | Out-Null; $script:made += $p } }
+      $made = New-Object System.Collections.ArrayList
+      function Ensure-Key($p) { if (-not (Test-Path -LiteralPath $p)) { Ensure-Key (Split-Path $p -Parent); New-Item -Path $p | Out-Null; [void]$made.Add($p) } }
       $key = "HKLM:\SOFTWARE\Microsoft\TPG\System Recognizers\#{recognizer_key}"
       Ensure-Key $key
       New-ItemProperty -LiteralPath $key -Name "Recognizer dll" -Value "#{recognizer_dll}" -PropertyType String -Force | Out-Null
@@ -242,8 +242,8 @@ atomic_tests:
       default: C:\Windows\System32\jsproxy.dll
   executor:
     command: |
-      $made = @()
-      function Ensure-Key($p) { if (-not (Test-Path -LiteralPath $p)) { Ensure-Key (Split-Path $p -Parent); New-Item -Path $p | Out-Null; $script:made += $p } }
+      $made = New-Object System.Collections.ArrayList
+      function Ensure-Key($p) { if (-not (Test-Path -LiteralPath $p)) { Ensure-Key (Split-Path $p -Parent); New-Item -Path $p | Out-Null; [void]$made.Add($p) } }
       $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings\AutoProxyTypes\#{type_name}"
       Ensure-Key $key
       New-ItemProperty -LiteralPath $key -Name "DllFile" -Value "#{dll_file}" -PropertyType String -Force | Out-Null
@@ -273,8 +273,8 @@ atomic_tests:
       default: C:\Users\Public\atomic_servicestartup.dll
   executor:
     command: |
-      $made = @()
-      function Ensure-Key($p) { if (-not (Test-Path -LiteralPath $p)) { Ensure-Key (Split-Path $p -Parent); New-Item -Path $p | Out-Null; $script:made += $p } }
+      $made = New-Object System.Collections.ArrayList
+      function Ensure-Key($p) { if (-not (Test-Path -LiteralPath $p)) { Ensure-Key (Split-Path $p -Parent); New-Item -Path $p | Out-Null; [void]$made.Add($p) } }
       $key = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Setup\ServiceStartup\#{entry_name}"
       Ensure-Key $key
       New-ItemProperty -LiteralPath $key -Name "TargetFile" -Value "#{target_file}" -PropertyType String -Force | Out-Null
@@ -305,8 +305,8 @@ atomic_tests:
       default: C:\Users\Public\atomic_ias.exe
   executor:
     command: |
-      $made = @()
-      function Ensure-Key($p) { if (-not (Test-Path -LiteralPath $p)) { Ensure-Key (Split-Path $p -Parent); New-Item -Path $p | Out-Null; $script:made += $p } }
+      $made = New-Object System.Collections.ArrayList
+      function Ensure-Key($p) { if (-not (Test-Path -LiteralPath $p)) { Ensure-Key (Split-Path $p -Parent); New-Item -Path $p | Out-Null; [void]$made.Add($p) } }
       $radio = "HKLM:\SYSTEM\CurrentControlSet\Services\BthServ\Parameters\Radio Support"
       $old = $null
       if (Test-Path -LiteralPath $radio) { $old = (Get-ItemProperty -LiteralPath $radio -Name SupportDLL -ErrorAction Ignore).SupportDLL }
@@ -367,7 +367,7 @@ atomic_tests:
   description: |
     Emulates persistence through service provider registry locations that Windows services load libraries from.
     The test creates a throwaway entry under `Services\LanmanServer\ShareProviders` and under `Services\WlanSvc\Parameters\VendorSpecificIEProviders` in
-    `HKLM\SYSTEM\CurrentControlSet`, each with a `DllName` value pointing to a library that does not exist. Cleanup removes the entries and any parent key created by the test.
+    `HKLM\SYSTEM\CurrentControlSet`, each with a `DllName` value pointing to a library that does not exist. The `WlanSvc\Parameters` key is protected on some builds (Windows 11 26H2 refuses the write even to an elevated administrator): the test then skips that location and still writes the `ShareProviders` entry, which matches the rule. Cleanup removes the entries and any parent key created by the test.
     Exercises the Sigma rule "Potential Persistence Via Uncommon Service Provider Registry Keys" (id 6e8b84ab-b4f9-4f5f-b7d4-3f7405fb6610).
     References: https://www.hexacorn.com/blog/2018/10/14/how-to-find-new-persistence-tricks/
   supported_platforms:
@@ -383,12 +383,14 @@ atomic_tests:
       default: C:\Users\Public\atomic_provider.dll
   executor:
     command: |
-      $made = @()
-      function Ensure-Key($p) { if (-not (Test-Path -LiteralPath $p)) { Ensure-Key (Split-Path $p -Parent); New-Item -Path $p | Out-Null; $script:made += $p } }
+      $made = New-Object System.Collections.ArrayList
+      function Ensure-Key($p) { if (-not (Test-Path -LiteralPath $p)) { Ensure-Key (Split-Path $p -Parent); New-Item -Path $p -ErrorAction Stop | Out-Null; [void]$made.Add($p) } }
       foreach ($base in 'HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\ShareProviders', 'HKLM:\SYSTEM\CurrentControlSet\Services\WlanSvc\Parameters\VendorSpecificIEProviders') {
         $key = "$base\#{entry_name}"
-        Ensure-Key $key
-        New-ItemProperty -LiteralPath $key -Name "DllName" -Value "#{provider_dll}" -PropertyType String -Force | Out-Null
+        try {
+          Ensure-Key $key
+          New-ItemProperty -LiteralPath $key -Name "DllName" -Value "#{provider_dll}" -PropertyType String -Force -ErrorAction Stop | Out-Null
+        } catch { Write-Host "Skipped $base : $($_.Exception.Message)" }
       }
       $made | Set-Content "$env:TEMP\atomic_service_providers_created.txt"
     cleanup_command: |
