@@ -44,8 +44,8 @@ atomic_tests:
       default: Atomic.Addin
   executor:
     command: |
-      $made = @()
-      function Ensure-Key($p) { if (-not (Test-Path -LiteralPath $p)) { Ensure-Key (Split-Path $p -Parent); New-Item -Path $p | Out-Null; $script:made += $p } }
+      $made = New-Object System.Collections.ArrayList
+      function Ensure-Key($p) { if (-not (Test-Path -LiteralPath $p)) { Ensure-Key (Split-Path $p -Parent); New-Item -Path $p | Out-Null; [void]$made.Add($p) } }
       $monitors = "HKCU:\SOFTWARE\Microsoft\VBA\Monitors"
       Ensure-Key $monitors
       New-ItemProperty -LiteralPath $monitors -Name "#{monitor_value_name}" -Value "#{monitor_clsid}" -PropertyType String -Force | Out-Null
@@ -78,8 +78,8 @@ atomic_tests:
       default: C:\Users\Public\atomic_mapi.dll
   executor:
     command: |
-      $made = @()
-      function Ensure-Key($p) { if (-not (Test-Path -LiteralPath $p)) { Ensure-Key (Split-Path $p -Parent); New-Item -Path $p | Out-Null; $script:made += $p } }
+      $made = New-Object System.Collections.ArrayList
+      function Ensure-Key($p) { if (-not (Test-Path -LiteralPath $p)) { Ensure-Key (Split-Path $p -Parent); New-Item -Path $p | Out-Null; [void]$made.Add($p) } }
       $key = "HKLM:\SOFTWARE\Clients\Mail\#{client_name}"
       Ensure-Key $key
       New-ItemProperty -LiteralPath $key -Name "DLLPath" -Value "#{mapi_dll}" -PropertyType String -Force | Out-Null
@@ -125,8 +125,8 @@ atomic_tests:
       default: C:\Users\Public\atomic_cxm.dll
   executor:
     command: |
-      $made = @()
-      function Ensure-Key($p) { if (-not (Test-Path -LiteralPath $p)) { Ensure-Key (Split-Path $p -Parent); New-Item -Path $p | Out-Null; $script:made += $p } }
+      $made = New-Object System.Collections.ArrayList
+      function Ensure-Key($p) { if (-not (Test-Path -LiteralPath $p)) { Ensure-Key (Split-Path $p -Parent); New-Item -Path $p | Out-Null; [void]$made.Add($p) } }
       $key = "HKCU:\Software\Microsoft\Office\16.0\Word"
       Ensure-Key $key
       New-ItemProperty -LiteralPath $key -Name "CxmDll" -Value "#{cxm_dll}" -PropertyType String -Force | Out-Null
