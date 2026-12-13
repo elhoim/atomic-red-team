@@ -28,3 +28,46 @@ atomic_tests:
         echo "Results exfiltrated to: $EXFIL_URL"
         echo "--- Attacker sees ---"
         curl -s "$EXFIL_URL"
+  - name: Connection To An Azure Front Door Host Name From PowerShell (Loopback)
+    auto_generated_guid: 40b712db-6ea3-4d34-9076-9249a5553c64
+    description: |
+      Maps a made-up `*.azurefd.net` host name to a loopback address in the hosts file, opens a listener on an ephemeral
+      loopback port and connects to the name from PowerShell, so that Sysmon logs a network connection to an Azure Front Door
+      host name from a non-browser process, as with Front Door based C2 redirectors. No traffic leaves the host. Cleanup
+      restores the hosts file.
+      Sigma rule: Potentially Suspicious Azure Front Door Connection.
+      References: https://medium.com/r3d-buck3t/red-teaming-in-cloud-leverage-azure-frontdoor-cdn-for-c2-redirectors-79dd9ca98178 and https://web.archive.org/web/20250710044406/https://www.fortalicesolutions.com/posts/hiding-behind-the-front-door-with-azure-domain-fronting
+    supported_platforms:
+    - windows
+    input_arguments:
+      loopback_ip_1:
+        description: 'Loopback address mapped to atomic-test.azurefd.net; a listener binds an ephemeral port on it.'
+        type: string
+        default: '127.0.0.2'
+    executor:
+      command: |
+        $map = @(
+          @{ Ip = '#{loopback_ip_1}'; Name = 'atomic-test.azurefd.net' }
+        )
+        $hostsFile = "$env:SystemRoot\System32\drivers\etc\hosts"
+        Copy-Item -Path $hostsFile -Destination "$env:TEMP\atomic_hosts_azurefd.bak" -Force
+        foreach ($m in $map) { Add-Content -Path $hostsFile -Value "`n$($m.Ip) $($m.Name) # AtomicRedTeam" }
+        ipconfig /flushdns | Out-Null
+        foreach ($m in $map) {
+          $listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Parse($m.Ip), 0)
+          $listener.Start()
+          $port = $listener.LocalEndpoint.Port
+          $c = New-Object System.Net.Sockets.TcpClient
+          $c.Connect($m.Name, $port)
+          $c.Close()
+          $listener.Stop()
+        }
+      cleanup_command: |
+        $b = "$env:TEMP\atomic_hosts_azurefd.bak"
+        if (Test-Path $b) {
+          Copy-Item -Path $b -Destination "$env:SystemRoot\System32\drivers\etc\hosts" -Force
+          Remove-Item -Path $b -Force
+        }
+        ipconfig /flushdns | Out-Null
+      name: powershell
+      elevation_required: true
