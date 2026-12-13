@@ -146,3 +146,27 @@ atomic_tests:
     cleanup_command: |-
       Stop-VM $VM -Force
       Remove-VM $VM -Force
+- name: Claude Cowork VM Boot Image Files Written By PowerShell
+  auto_generated_guid: c9a4146b-586c-4980-914e-94c583c6bbe2
+  description: |
+    Writes placeholder files named like the boot images of the Claude Cowork VM (`initrd`, `vmlinuz`, `rootfs.img`,
+    `rootfs.vhdx`, `smol-bin.vhdx`) under a `Claude\vm_bundles\claudevm.bundle` folder, from a process that is not `claude.exe`. The
+    folder is a throwaway copy of the layout under a temporary root, not the real application data. Cleanup removes it.
+    Sigma rule: Potential Claude Cowork VM Boot Image Tampering.
+    Reference: https://github.com/elastic/detection-rules/blob/f4ef34b1c996da53880053dd497ca546c1b0bbfa/rules/cross-platform/defense_evasion_claude_cowork_vm_boot_image_tamper.toml
+  supported_platforms:
+  - windows
+  input_arguments:
+    root_dir:
+      description: 'Throwaway root that receives the Claude folder layout.'
+      type: path
+      default: '$env:TEMP\AtomicRedTeam'
+  executor:
+    command: |
+      $bundle = "#{root_dir}\Claude\vm_bundles\claudevm.bundle"
+      New-Item -ItemType Directory -Path $bundle -Force | Out-Null
+      foreach ($n in 'initrd','vmlinuz','rootfs.img','rootfs.vhdx','smol-bin.vhdx') { Set-Content -Path "$bundle\$n" -Value 'Atomic Red Team test' }
+    cleanup_command: |
+      Remove-Item -Path "#{root_dir}\Claude" -Recurse -Force -ErrorAction Ignore
+    name: powershell
+    elevation_required: false
