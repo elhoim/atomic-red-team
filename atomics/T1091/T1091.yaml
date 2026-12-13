@@ -23,3 +23,24 @@ atomic_tests:
       {
       Remove-Item -Path $Drive\T1091Test1.txt -Force -ErrorAction Ignore
       }
+- name: Creation of Files Named With Dots Before the exe Extension (Removable Media Lure)
+  auto_generated_guid: 66007cc4-616a-59ec-90f5-9e403815aa7b
+  description: |
+    USB worms and lure kits drop executables whose names are made of dots plus the `exe` extension (`...exe`, `..exe`, `x.exe.exe`) so that the extension is hidden or the file looks like a folder in Explorer.
+    The test creates three empty files with such names in a temporary directory on the system drive; no removable drive is needed because the rule keys on the file name. Cleanup removes the directory.
+    Exercises the Sigma rule "Autorun.inf On Non-System Drive Or Lure Executable Name Creation".
+    References: https://www.hexacorn.com/blog/2015/10/16/enter-sandbox-part-10-removable-devices-clickbait-file-names/ and https://www.welivesecurity.com/es/malware/cuales-fueron-los-malware-mas-activos-en-latinoamerica-2025/
+  supported_platforms:
+  - windows
+  input_arguments:
+    lure_dir:
+      description: Directory where the lure files are created.
+      type: path
+      default: $env:TEMP\AtomicRemovableLure
+  executor:
+    command: |
+      New-Item -Path "#{lure_dir}" -ItemType Directory -Force | Out-Null
+      foreach ($n in "...exe", "..exe", "invoice.exe.exe") { New-Item -Path "#{lure_dir}\$n" -ItemType File -Force | Out-Null }
+    cleanup_command: |
+      Remove-Item -Path "#{lure_dir}" -Recurse -Force -ErrorAction Ignore
+    name: powershell
